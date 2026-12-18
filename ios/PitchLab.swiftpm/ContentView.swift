@@ -239,6 +239,9 @@ struct ContentView: View {
                 }
                 Button { calibStep = 1; dragPoint = nil } label: { Label(store.isBullpen ? "Tap" : "Set up", systemImage: "scope") }
                     .buttonStyle(.bordered)
+                Button { clearFrame() } label: { Image(systemName: "eraser") }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Clear frame")
                 Button { showLog = true } label: { Label("Log \(store.log.count)", systemImage: "list.bullet") }
                     .buttonStyle(.bordered)
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
@@ -291,6 +294,14 @@ struct ContentView: View {
         if store.isBullpen && store.autoFind && store.calibration == nil && camera.bufferSize.width > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { findMarks() }
         }
+    }
+
+    /// Wipe the rubber and plate marks, the last track, release and catch marks, so the user can redo them or press Find.
+    private func clearFrame() {
+        store.calibration = nil
+        camera.setCalibration(nil)
+        last = nil; lastTrack = []; lastCatch = nil
+        calibStep = 0; dragPoint = nil; tempRubber = nil
     }
 
     private func findMarks() {

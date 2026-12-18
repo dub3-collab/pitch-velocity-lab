@@ -104,6 +104,7 @@ ul.tips li{margin:4px 0}
       <button id="bLive">Live camera</button>
       <button id="bUndo" disabled>Undo ball</button>
       <button id="bClear" disabled>Clear ball</button>
+      <button id="bClearFrame" disabled>Clear frame</button>
       <label class="btn" style="line-height:44px">Record pitch<input type="file" id="rec2" accept="video/*" capture="environment" hidden></label>
       <label class="btn" style="line-height:44px">Choose clips<input type="file" id="file2" accept="video/*" multiple hidden></label>
     </div>
@@ -782,6 +783,14 @@ async function autoCalibrate(quiet){
   }finally{progress(null);btn.disabled=false;hint()}
 }
 $('bFindCal').onclick=()=>autoCalibrate(false);
+// Wipe the rubber and plate marks, the ball track, release and catch marks, and the saved calibration for this setup.
+function clearFrame(){
+  st.rubber=st.plate=null;st.balls=[];st.catch=null;st.relT=0;crop=null;LV.sc=null;
+  try{localStorage.removeItem(calKey())}catch(e){}
+  compute();draw();setMode('rubber');
+  toast(isPen()?'Cleared. Tap the rubber and plate, or press Find rubber and plate.':'Cleared. Tap the thrower and the target again.');
+}
+$('bClearFrame').onclick=clearFrame;
 
 /* ---------- throwing setup ---------- */
 const SETUPKEY='pitchvelo-setup-v1';
