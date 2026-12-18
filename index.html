@@ -28,6 +28,9 @@ h3{font-size:19px;margin:12px 0 6px}
 .stage canvas#cv{width:100%;height:100%;object-fit:contain;display:block;cursor:crosshair}
 .empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#c8c2b4;padding:20px}
 .empty label{display:inline-block;margin-top:10px}
+#gun{position:absolute;top:10px;right:10px;background:#111d;color:#fff;border:2px solid var(--gold);border-radius:12px;padding:8px 16px;text-align:right;pointer-events:none;font-variant-numeric:tabular-nums}
+#gun b{display:block;font-size:clamp(28px,5vw,56px);line-height:1;color:var(--gold)}#gun small{display:block;font-size:14px;opacity:.85;margin-top:4px}
+#gun[hidden]{display:none}
 #loupe{position:absolute;width:140px;height:140px;border-radius:50%;border:3px solid var(--gold);pointer-events:none;display:none;box-shadow:0 4px 18px #0008;background:#000}
 .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
 button,.btn{font:600 15px Inter,sans-serif;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
@@ -81,6 +84,7 @@ ul.tips li{margin:4px 0}
 <div>
   <section>
     <div class="stage" id="stage">
+      <div id="gun" hidden aria-live="polite"><b id="gunV">–</b><small id="gunS">waiting for a pitch</small></div>
       <canvas id="cv"></canvas>
       <canvas id="loupe" width="140" height="140"></canvas>
       <div class="empty" id="empty"><div><h2 style="color:#f1ede3">Load a slo-mo pitch clip</h2><div>Side view, tripod, rubber and plate both in frame.</div><div class="bar" style="justify-content:center"><label class="btn pri" style="line-height:44px">Record pitch<input type="file" id="rec" accept="video/*" capture="environment" hidden></label><label class="btn" style="line-height:44px">Choose clips<input type="file" id="file" accept="video/*" multiple hidden></label></div></div></div>
@@ -1072,7 +1076,7 @@ async function liveStart(){
   if(cal&&cal.w===vid.videoWidth&&cal.h===vid.videoHeight){st.rubber=cal.rubber;st.plate=cal.plate}
   setMode(axis()?'ball':'rubber');compute();
   if($('autoCal').checked&&isPen())setTimeout(()=>autoCalibrate(true),800);
-  $('bLive').textContent='Stop live';$('liveBar').hidden=false;liveStatus();
+  $('bLive').textContent='Stop live';$('liveBar').hidden=false;LV.n=0;LV.top=0;$('gun').hidden=false;$('gunV').textContent='–';$('gunS').textContent='waiting for a pitch';liveStatus();
   if(LV.fps<100)toast(`Camera runs at ${Math.round(LV.fps)} fps here, so you'll get velocity only.`);
   vid.requestVideoFrameCallback(liveFrame);
 }
@@ -1080,10 +1084,12 @@ function liveMsg(e){
   const blocked=!window.isSecureContext||(e&&/NotAllowed|Security|Permission/i.test(e.name||''));
   toast(blocked?'The camera is blocked here. Open the hosted copy of this app for live mode.':'Could not open the camera'+(e?.name?': '+e.name:''));
 }
-function liveStatus(){$('liveTxt').textContent=!axis()?'Live: tap the rubber, then the plate':LV.ring.length<3?'Live: starting':'Live: watching for a pitch'}
+function liveStatus(){$('liveTxt').textContent=!axis()?'Live: tap the rubber, then the plate':LV.ring.length<3?'Live: starting':`Live: watching for a pitch${LV.n?` · ${LV.n} so far, top ${fmt(LV.top)} mph`:''}`}
+// Radar-gun display: the last pitch stays on screen until the next one.
+function gunShow(r){$('gunV').textContent=fmt(r.v)+' mph';$('gunS').textContent=[r.ext!=null?fmt(r.ext,1)+' ft ext':null,r.perc!=null?fmt(r.perc)+' perceived':null,r.ivb!=null?fmt(r.ivb,0)+' in ride':null,`pitch ${LV.n} · top ${fmt(LV.top)}`].filter(Boolean).join(' · ')}
 function liveStop(){
   if(!LV.on)return;LV.on=false;LV.stream?.getTracks().forEach(t=>t.stop());LV.stream=null;vid.srcObject=null;
-  $('bLive').textContent='Live camera';$('liveBar').hidden=true;st.nFrames=1;
+  $('bLive').textContent='Live camera';$('liveBar').hidden=true;$('gun').hidden=true;st.nFrames=1;
   if(sloCap!=null){$('capFps').value=sloCap;sloCap=null}
   $('empty').style.display='';hint();
 }
@@ -1112,7 +1118,7 @@ function livePitch(){
   st.balls=r.pts.map(b=>({f:b.f,x:b.x,y:b.y,k:'flight'}));st.relT=-0.5/capFps();st.catch=findCatch(r.pts,r.bigs);
   st.clip='Live '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'});
   compute();
-  if(st.result){savePitch();$('liveTxt').textContent=`Pitch ${log.length}: ${fmt(st.result.v)} mph`;toast(`${fmt(st.result.v)} mph${st.result.ext!=null?`, ${fmt(st.result.ext,1)} ft extension`:''}`)}
+  if(st.result){savePitch();LV.n=(LV.n||0)+1;LV.top=Math.max(LV.top||0,st.result.v);gunShow(st.result);$('liveTxt').textContent=`Pitch ${log.length}: ${fmt(st.result.v)} mph`;toast(`${fmt(st.result.v)} mph${st.result.ext!=null?`, ${fmt(st.result.ext,1)} ft extension`:''}`)}
 }
 /* ---------- log ---------- */
 const KEY='pitchvelo-log-v1';
