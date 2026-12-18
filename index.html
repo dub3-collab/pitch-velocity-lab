@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pitch velocity lab</title>
+<meta name="claude:search" content="A video tool that measures a baseball pitch from a slow-motion clip. You load a side-view clip, tap the pitching rubber and home plate to calibrate, mark or auto-track the ball, and get release velocity, extension, release height and perceived velocity. It keeps a log of pitches with a place to enter radar readings to compare. Similar to a pitch tracking or radar gun app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f3ec,#0e0e0c);--panel:light-dark(#ffffff,#1a1916);--ink:light-dark(#151513,#f1ede3);--mute:light-dark(#5c5850,#a9a395);
+--line:light-dark(#ddd6c8,#34312b);--gold:#c9a45c;--goldd:light-dark(#8a6d36,#d8b56c);--black:#121210;--hot:#ff5a36;--ok:light-dark(#1d7a3e,#5fd08a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Inter,sans-serif;line-height:1.05;margin:0}
+header{background:var(--black);color:#f1ede3;padding:14px 16px;border-bottom:4px solid var(--gold)}
+header .in{max-width:1240px;margin:auto;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+header h1{font-size:34px;color:var(--gold)}
+header p{margin:0;color:#c8c2b4;font-size:14px}
+main{max-width:1240px;margin:auto;padding:16px;display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:16px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+h2{font-size:24px;margin-bottom:8px}
+h3{font-size:19px;margin:12px 0 6px}
+.stage{position:relative;background:#000;border-radius:8px;overflow:hidden;touch-action:none;aspect-ratio:16/9;display:grid;place-items:center}
+.stage canvas#cv{width:100%;height:100%;object-fit:contain;display:block;cursor:crosshair}
+.empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#c8c2b4;padding:20px}
+.empty label{display:inline-block;margin-top:10px}
+#loupe{position:absolute;width:140px;height:140px;border-radius:50%;border:3px solid var(--gold);pointer-events:none;display:none;box-shadow:0 4px 18px #0008;background:#000}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+button,.btn{font:600 15px Inter,sans-serif;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button.pri,.btn.pri{background:var(--gold);border-color:var(--gold);color:#151513}
+button.on{background:var(--black);color:var(--gold);border-color:var(--gold)}
+button:disabled{opacity:.45;cursor:default}
+input[type=range]{flex:1 1 200px;accent-color:var(--gold)}
+input[type=number],input[type=text],select{font:16px Inter,sans-serif;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);width:100%}
+.frame{font:500 14px Inter;color:var(--mute);margin-left:auto}
+.steps{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.steps li{display:grid;grid-template-columns:30px minmax(0,1fr);gap:8px;align-items:start}
+.steps b.n{width:28px;height:28px;border-radius:50%;background:var(--black);color:var(--gold);display:grid;place-items:center;font:700 15px "Barlow Condensed"}
+.steps li.done b.n{background:var(--gold);color:#151513}
+.steps p{margin:2px 0 0;font-size:14px;color:var(--mute)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.grid2 label{font-size:13px;color:var(--mute);display:grid;gap:3px}
+.big{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.kpi{border:1px solid var(--line);border-radius:8px;padding:10px}
+.kpi span{display:block;font-size:13px;color:var(--mute)}
+.kpi strong{font:700 40px/1 "Barlow Condensed";display:block;margin-top:4px}
+.kpi small{font-size:13px;color:var(--mute)}
+.kpi.lead{grid-column:1/-1;background:var(--black);color:#f1ede3;border-color:var(--gold)}
+.kpi.lead strong{color:var(--gold);font-size:56px}
+.kpi.lead span,.kpi.lead small{color:#c8c2b4}
+.note{font-size:13px;color:var(--mute)}
+.warn{color:var(--hot);font-size:14px;font-weight:600}
+.full{grid-column:1/-1}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
+td input{min-height:36px;width:80px}
+.scroll{overflow-x:auto}
+.cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:10px 0}
+details summary{cursor:pointer;font-weight:600;min-height:32px}
+ul.tips{padding-left:18px;margin:6px 0;font-size:14px}
+ul.tips li{margin:4px 0}
+.prog{display:flex;gap:10px;align-items:center;margin-top:10px}.prog[hidden]{display:none}
+#progBar{flex:1;height:10px;border-radius:5px;background:linear-gradient(90deg,var(--gold) var(--p,0%),var(--line) var(--p,0%))}
+#progTxt{font-size:13px;color:var(--mute);min-width:9em}
+.bar[hidden]{display:none}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;min-height:44px}.chk input{width:22px;height:22px;accent-color:var(--gold)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--black);color:var(--gold);padding:10px 16px;border-radius:8px;display:none;z-index:9;font-weight:600}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header><div class="in"><h1>Pitch velocity lab</h1><p>Slo-mo clip in, velocity, extension and perceived velocity out. Everything runs on your phone; the video never leaves it.</p></div></header>
+<main>
+<div>
+  <section>
+    <div class="stage" id="stage">
+      <canvas id="cv"></canvas>
+      <canvas id="loupe" width="140" height="140"></canvas>
+      <div class="empty" id="empty"><div><h2 style="color:#f1ede3">Load a slo-mo pitch clip</h2><div>Side view, tripod, rubber and plate both in frame.</div><div class="bar" style="justify-content:center"><label class="btn pri" style="line-height:44px">Record pitch<input type="file" id="rec" accept="video/*" capture="environment" hidden></label><label class="btn" style="line-height:44px">Choose clips<input type="file" id="file" accept="video/*" multiple hidden></label></div></div></div>
+    </div>
+    <div class="bar">
+      <button id="bPlay" disabled>Play</button>
+      <button id="bM10" disabled aria-label="Back 10 frames">−10</button>
+      <button id="bM1" disabled aria-label="Back 1 frame">−1</button>
+      <button id="bP1" disabled aria-label="Forward 1 frame">+1</button>
+      <button id="bP10" disabled aria-label="Forward 10 frames">+10</button>
+      <span class="frame" id="fLbl">frame –</span>
+    </div>
+    <div class="bar"><input type="range" id="scrub" min="0" max="0" value="0" disabled aria-label="Scrub video"></div>
+    <div class="bar">
+      <button data-mode="rubber" class="mode" disabled>Tap rubber</button>
+      <button data-mode="plate" class="mode" disabled>Tap plate</button>
+      <button data-mode="ball" class="mode" disabled>Tap ball</button>
+      <button id="bAuto" class="pri" disabled>Find pitch automatically</button>
+      <button id="bTrack" disabled>Track from here</button>
+      <button id="bLive">Live camera</button>
+      <button id="bUndo" disabled>Undo ball</button>
+      <button id="bClear" disabled>Clear ball</button>
+      <label class="btn" style="line-height:44px">Record pitch<input type="file" id="rec2" accept="video/*" capture="environment" hidden></label>
+      <label class="btn" style="line-height:44px">Choose clips<input type="file" id="file2" accept="video/*" multiple hidden></label>
+    </div>
+    <div class="bar"><label class="chk"><input type="checkbox" id="autoRun" checked> Find and save each pitch automatically when a clip loads</label></div>
+    <div class="bar" id="queue" hidden><span id="qTxt" class="note"></span><button id="bNext">Next clip</button><button id="bQStop">Stop queue</button></div>
+    <div class="bar" id="liveBar" hidden><strong id="liveTxt">Live</strong><button id="bLiveStop">Stop live</button></div>
+    <div id="prog" class="prog" hidden><div id="progBar"></div><span id="progTxt"></span><button id="bStop">Stop</button></div>
+    <p class="note" id="hint">Load a clip to start.</p>
+  </section>
+
+  <section style="margin-top:16px">
+    <h2>Pitch log and radar comparison</h2>
+    <p class="note">Save each pitch, then type in the Trackman or Rapsodo reading for the same pitch. The averages below show how far the app is off, and you can apply that as a correction.</p>
+    <div class="cmp" id="cmp"></div>
+    <div class="scroll"><table class="stack" id="log"><thead><tr><th>#</th><th>Pitcher</th><th>Velo</th><th>Ext</th><th>Rel ht</th><th>Perceived</th><th>Radar velo</th><th>Radar ext</th><th>Δ velo</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="bar"><button id="bCopy">Copy log as CSV</button><button id="bWipe">Clear log</button></div>
+    <p class="note">The log is kept in this browser only. Copy it into a spreadsheet to keep it.</p>
+  </section>
+</div>
+
+<div>
+  <section>
+    <h2>Steps</h2>
+    <ol class="steps" id="steps">
+      <li id="s1"><b class="n">1</b><div><strong>Load the clip, check frame rates</strong><p>Capture fps is what the phone recorded at (240 for most slo-mo).</p></div></li>
+      <li id="s2"><b class="n">2</b><div><strong>Tap the front edge of the rubber</strong><p>Where the rubber meets the dirt, on the plate side.</p></div></li>
+      <li id="s3"><b class="n">3</b><div><strong>Tap the back point of home plate</strong><p>That's 60 ft 6 in from the rubber. Gold ticks then mark every 10 ft; check they look right.</p></div></li>
+      <li id="s4"><b class="n">4</b><div><strong>Find pitch automatically</strong><p>The app scans the clip, follows the white ball out of the pitcher's hand to the catcher's glove, and picks the release and catch frames. Scrub to just before the windup first to make the scan faster.</p></div></li>
+      <li id="s5"><b class="n">5</b><div><strong>Check it, fix it if needed</strong><p>Jump to release and catch to check them. If a point is wrong, step to that frame and tap the ball. If the scan misses, tap the ball at release and use Track from here.</p></div></li>
+    </ol>
+    <h3>Frame rates</h3>
+    <div class="grid2">
+      <label>Capture fps<input type="number" id="capFps" value="240" min="30" max="2000" step="1"></label>
+      <label>File fps (auto)<input type="number" id="fileFps" value="240" min="1" max="2000" step="0.01"></label>
+    </div>
+    <p class="note">If the clip plays back slowed down (like an iPhone slo-mo export at 30 fps), keep capture at 240 and set file fps to what the file plays at. Auto-detect fills this in when you load a clip.</p>
+  </section>
+
+  <section style="margin-top:16px">
+    <h2>This pitch</h2>
+    <div class="big" id="res">
+      <div class="kpi lead"><span>Release velocity</span><strong id="rV">–</strong><small id="rVs">Mark the ball on 2 or more frames.</small></div>
+      <div class="kpi"><span>Perceived velocity</span><strong id="rP">–</strong><small id="rPs">vs average extension</small></div>
+      <div class="kpi"><span>Extension</span><strong id="rE">–</strong><small id="rEs">rubber to release</small></div>
+      <div class="kpi"><span>Release height</span><strong id="rH">–</strong><small>above plate level</small></div>
+      <div class="kpi"><span>Velocity at plate</span><strong id="rPl">–</strong><small id="rT">time to plate –</small></div>
+      <div class="kpi full"><span>Release and catch</span><strong id="rC" style="font-size:28px">–</strong><small id="rCs">Run Find pitch automatically to detect the glove.</small>
+        <div class="bar"><button id="bGoRel" disabled>Go to release</button><button id="bGoCatch" disabled>Go to catch</button></div></div>
+    </div>
+    <p class="note" id="quality"></p>
+    <div class="grid2" style="margin-top:8px">
+      <label class="full">Pitcher / label<input type="text" id="pitcher" placeholder="e.g. #34 bullpen"></label>
+    </div>
+    <div class="bar"><button class="pri" id="bSave" disabled>Save pitch to log</button></div>
+
+    <details style="margin-top:10px">
+      <summary>Model settings</summary>
+      <div class="grid2" style="margin-top:8px">
+        <label>Average extension (ft) for perceived velo<input type="number" id="avgExt" value="6.0" step="0.1" min="3" max="9"></label>
+        <label>Drag (% speed lost over 55 ft)<input type="number" id="dragPct" value="8" step="0.5" min="0" max="20"></label>
+        <label>Velocity correction (mph)<input type="number" id="vCorr" value="0" step="0.1"></label>
+        <label>Mound height (in)<input type="number" id="moundIn" value="10" step="0.5" min="0" max="12"></label>
+      </div>
+      <p class="note">Perceived velocity is the speed a pitch released at the average extension would need to reach the plate in the same time. MLB average extension is a little over 6 ft; set your own team or league number. A ball loses about 8% of its speed between release and the plate; release velocity is what radar and Trackman report.</p>
+    </details>
+    <details style="margin-top:6px">
+      <summary>Filming tips for accurate numbers</summary>
+      <ul class="tips">
+        <li>Tripod, perpendicular to the mound-to-plate line, far enough back to fit rubber and plate (about 40 ft or more). Zoom in rather than walking closer.</li>
+        <li>Shoot 240 fps with lots of light. Outdoor daylight or bright bullpen lights keep the ball sharp.</li>
+        <li>Record pitch opens your phone's regular camera, which films at 30 or 60 fps. That gives a rough velocity only. For extension and perceived velocity, film in the camera app's slo-mo mode and use Choose clips; you can pick a whole bullpen of clips at once.</li>
+        <li>On iPhone, the slo-mo editor keeps the start and end of a clip at normal speed. Drag the slow section to cover the whole pitch before exporting, or the timing will be off.</li>
+        <li>A plain background behind the ball's path (a wall, a fence, sky) helps auto-track.</li>
+        <li>Each frame at 240 fps is about half a foot of ball travel at 90 mph, so tracking across the whole flight is what makes the number precise.</li>
+      </ul>
+    </details>
+  </section>
+</div>
+</main>
+<div id="toast"></div>
+<video id="vid" playsinline muted preload="auto" style="display:none"></video>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const vid=$('vid'),cv=$('cv'),cx=cv.getContext('2d'),lp=$('loupe'),lx=lp.getContext('2d');
+const FT_PER_MPH=1.4666667, DIST=60.5, PLATE_FRONT=60.5-17/12;
+const CALKEY='pitchvelo-cal-v1',LV={on:false,ring:[],sc:null,t0:null,fps:30,hold:0,lastF:-1,stream:null};
+const calKey=()=>CALKEY+(LV.on?'-live':'');
+const saveCal=()=>{try{if(st.rubber&&st.plate)localStorage.setItem(calKey(),JSON.stringify({w:vid.videoWidth,h:vid.videoHeight,rubber:st.rubber,plate:st.plate}))}catch(e){}};
+const st={rubber:null,plate:null,balls:[],mode:null,frame:0,nFrames:0,url:null,playing:false};
+const num=id=>parseFloat($(id).value);
+const capFps=()=>num('capFps')||240, fileFps=()=>num('fileFps')||240;
+const kDrag=()=>{const p=Math.min(Math.max(num('dragPct')||0,0),30)/100;return p>0?-Math.log(1-p)/55:1e-9};
+const toast=m=>{const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2200)};
+
+/* ---------- video loading ---------- */
+let sloCap=null;
+function load(f,recorded){
+  if(!f)return;if(LV.on)liveStop();st.clip=f.name||'recording';
+  if(st.url)URL.revokeObjectURL(st.url);
+  st.url=URL.createObjectURL(f);st.rubber=st.plate=null;st.balls=[];st.catch=null;st.relT=0;fcache.clear();
+  vid.src=st.url;vid.load();
+  vid.onloadedmetadata=async()=>{
+    cv.width=vid.videoWidth;cv.height=vid.videoHeight;
+    $('stage').style.aspectRatio=vid.videoWidth+'/'+vid.videoHeight;
+    $('empty').style.display='none';
+    document.querySelectorAll('button').forEach(b=>b.disabled=false);
+    await detectFps();
+    // A clip recorded through the app comes from the normal camera (30 or 60 fps), not slo-mo.
+    if(recorded){if(sloCap==null)sloCap=capFps();$('capFps').value=fileFps()}
+    else if(sloCap!=null){$('capFps').value=sloCap;sloCap=null}
+    setFrameCount();
+    let cal=null;try{cal=JSON.parse(localStorage.getItem(calKey())||'null')}catch(e){}
+    if(cal&&cal.w===vid.videoWidth&&cal.h===vid.videoHeight){st.rubber=cal.rubber;st.plate=cal.plate;toast('Reused the rubber and plate from your last clip. Re-tap them if the camera moved.')}
+    await seek(0);setMode(st.rubber&&st.plate?'ball':'rubber');compute();qShow();
+    if(recorded&&fileFps()<100)toast('Recorded at '+fileFps()+' fps. Velocity will be rougher than with 240 fps slo-mo.');
+    if($('autoRun').checked&&axis())setTimeout(()=>analyze(true),50);
+    else if(!axis())$('hint').textContent='Tap the rubber, then the plate, then press Find pitch automatically. The app remembers them for the next clips.';
+  };
+}
+// Queue of clips: choose a whole bullpen at once and the app runs through them in order.
+const Q={files:[],i:-1};
+function qShow(){const on=Q.files.length>1;$('queue').hidden=!on;if(on)$('qTxt').textContent=`Clip ${Q.i+1} of ${Q.files.length}: ${st.clip}`;$('bNext').disabled=Q.i>=Q.files.length-1}
+function qNext(){if(Q.i<Q.files.length-1){Q.i++;load(Q.files[Q.i])}else if(Q.files.length>1){toast('Finished all '+Q.files.length+' clips');Q.files=[];Q.i=-1;qShow()}}
+const pick=e=>{const fs=[...e.target.files];e.target.value='';if(!fs.length)return;Q.files=fs;Q.i=-1;qNext()};
+$('file').onchange=pick;$('file2').onchange=pick;
+const rec=e=>{const f=e.target.files[0];e.target.value='';if(f){Q.files=[];Q.i=-1;load(f,true)}};
+$('rec').onchange=rec;$('rec2').onchange=rec;
+$('bNext').onclick=qNext;$('bQStop').onclick=()=>{Q.files=[];Q.i=-1;qShow()};
+
+async function detectFps(){
+  if(!('requestVideoFrameCallback' in HTMLVideoElement.prototype))return;
+  const ts=[];
+  await new Promise(res=>{
+    let n=0;const cb=(now,m)=>{ts.push(m.mediaTime);if(++n<25&&!vid.ended)vid.requestVideoFrameCallback(cb);else{vid.pause();res()}};
+    vid.requestVideoFrameCallback(cb);vid.playbackRate=0.25;vid.play().catch(res);setTimeout(()=>{vid.pause();res()},4000);
+  });
+  vid.playbackRate=1;
+  const d=[];for(let i=1;i<ts.length;i++){const x=ts[i]-ts[i-1];if(x>1e-4)d.push(x)}
+  if(d.length<3)return;
+  d.sort((a,b)=>a-b);const fps=1/d[0];
+  const common=[24,25,30,48,50,60,90,100,120,240,480,960];
+  const snap=common.find(c=>Math.abs(c-fps)/c<0.04);
+  $('fileFps').value=snap||Math.round(fps*100)/100;
+  if(snap&&snap<=60&&capFps()===240)toast('File plays at '+snap+' fps. If this was filmed in slo-mo, keep capture fps at 240.');
+}
+function setFrameCount(){st.nFrames=Math.max(1,Math.floor(vid.duration*fileFps()));$('scrub').max=st.nFrames-1}
+$('fileFps').onchange=()=>{if(vid.duration)setFrameCount();compute()};
+$('capFps').onchange=compute;
+['avgExt','dragPct','vCorr','moundIn'].forEach(i=>$(i).oninput=compute);
+
+function seek(f){
+  f=Math.max(0,Math.min(st.nFrames-1,Math.round(f)));st.frame=f;
+  return new Promise(res=>{
+    const t=(f+0.5)/fileFps();
+    const done=()=>{vid.removeEventListener('seeked',done);draw();res()};
+    if(Math.abs(vid.currentTime-t)<1e-6){draw();return res()}
+    vid.addEventListener('seeked',done);vid.currentTime=t;
+  });
+}
+const step=d=>{if(st.playing)togglePlay();return seek(st.frame+d)};
+$('bM10').onclick=()=>step(-10);$('bM1').onclick=()=>step(-1);$('bP1').onclick=()=>step(1);$('bP10').onclick=()=>step(10);
+$('scrub').oninput=e=>seek(+e.target.value);
+function togglePlay(){
+  st.playing=!st.playing;$('bPlay').textContent=st.playing?'Pause':'Play';
+  if(st.playing){vid.playbackRate=0.25;vid.play();const loop=()=>{if(!st.playing)return;st.frame=Math.min(st.nFrames-1,Math.floor(vid.currentTime*fileFps()));draw();if(vid.ended)togglePlay();else requestAnimationFrame(loop)};loop()}
+  else{vid.pause();seek(Math.floor(vid.currentTime*fileFps()))}
+}
+$('bPlay').onclick=togglePlay;
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||!vid.duration)return;
+  if(e.key==='ArrowRight'||e.key==='.'){step(e.shiftKey?10:1);e.preventDefault()}
+  if(e.key==='ArrowLeft'||e.key===','){step(e.shiftKey?-10:-1);e.preventDefault()}
+  if(e.key===' '){togglePlay();e.preventDefault()}});
+
+/* ---------- geometry ---------- */
+function axis(){
+  if(!st.rubber||!st.plate)return null;
+  const dx=st.plate.x-st.rubber.x,dy=st.plate.y-st.rubber.y,D=Math.hypot(dx,dy);
+  if(D<10)return null;
+  const u={x:dx/D,y:dy/D};let n={x:-u.y,y:u.x};if(n.y>0)n={x:-n.x,y:-n.y};
+  return{u,n,ppf:D/DIST};
+}
+function toField(p){const a=axis();if(!a)return null;const rx=p.x-st.rubber.x,ry=p.y-st.rubber.y;
+  return{s:(rx*a.u.x+ry*a.u.y)/a.ppf,h:(rx*a.n.x+ry*a.n.y)/a.ppf}}
+function toPx(s,h){const a=axis();return{x:st.rubber.x+a.u.x*s*a.ppf+a.n.x*h*a.ppf,y:st.rubber.y+a.u.y*s*a.ppf+a.n.y*h*a.ppf}}
+
+/* ---------- drawing ---------- */
+function draw(){
+  if(!vid.videoWidth)return;
+  cx.drawImage(vid,0,0,cv.width,cv.height);
+  const r=Math.max(4,cv.width/220),lw=Math.max(2,cv.width/600);
+  cx.lineWidth=lw;cx.font=`600 ${Math.round(r*3.2)}px Inter,sans-serif`;
+  const a=axis();
+  if(a){
+    cx.strokeStyle='#c9a45c';cx.beginPath();cx.moveTo(st.rubber.x,st.rubber.y);cx.lineTo(st.plate.x,st.plate.y);cx.stroke();
+    cx.fillStyle='#c9a45c';
+    for(let s=10;s<60;s+=10){const p=toPx(s,0),q=toPx(s,1.2);cx.beginPath();cx.moveTo(p.x,p.y);cx.lineTo(q.x,q.y);cx.stroke();cx.fillText(s+"'",q.x-r*2,q.y-r)}
+  }
+  const dot=(p,c,l)=>{cx.fillStyle=c;cx.strokeStyle='#000';cx.beginPath();cx.arc(p.x,p.y,r,0,7);cx.fill();cx.stroke();if(l){cx.fillStyle=c;cx.fillText(l,p.x+r*1.6,p.y-r*1.4)}};
+  if(st.rubber)dot(st.rubber,'#c9a45c','Rubber');
+  if(st.plate)dot(st.plate,'#c9a45c','Plate');
+  const fit=st.fit;
+  const fl=flight();
+  if(fit&&a){cx.strokeStyle='#ff5a36aa';cx.setLineDash([lw*3,lw*3]);cx.beginPath();
+    fl.forEach((b,i)=>{i?cx.lineTo(b.x,b.y):cx.moveTo(b.x,b.y)});cx.stroke();cx.setLineDash([])}
+  st.balls.forEach(b=>{const cur=b.f===st.frame,rel=b===fl[0],hand=b.k==='hand';cx.globalAlpha=cur?1:hand?.4:.55;
+    cx.strokeStyle=rel||hand?'#ffffff':'#ff5a36';cx.lineWidth=lw;cx.setLineDash(hand?[lw*2,lw*2]:[]);cx.beginPath();cx.arc(b.x,b.y,r*(cur?2:1.3),0,7);cx.stroke();cx.setLineDash([]);
+    if(rel)cx.fillStyle='#fff',cx.fillText('Release',b.x+r*2,b.y+r*4.5)});
+  if(st.catch){const c=st.catch,cur=Math.abs(st.frame-c.f)<=2;cx.globalAlpha=cur?1:.7;cx.strokeStyle='#5fd08a';cx.lineWidth=lw*1.5;
+    cx.strokeRect(c.x-r*4,c.y-r*4,r*8,r*8);cx.fillStyle='#5fd08a';cx.fillText(c.glove?'Glove':'Ball lost',c.x-r*4,c.y-r*5)}
+  cx.globalAlpha=1;
+  if(LV.on){$('fLbl').textContent='Live · '+Math.round(LV.fps)+' fps';return}
+  $('fLbl').textContent=`frame ${st.frame} / ${st.nFrames-1}  ·  ${(st.frame/capFps()*1000).toFixed(1)} ms real time`;
+  $('scrub').value=st.frame;
+}
+
+/* ---------- tapping with loupe ---------- */
+function setMode(m){st.mode=m;document.querySelectorAll('.mode').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));hint()}
+document.querySelectorAll('.mode').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+function evPt(e){const b=cv.getBoundingClientRect();
+  const sc=Math.min(b.width/cv.width,b.height/cv.height),ox=(b.width-cv.width*sc)/2,oy=(b.height-cv.height*sc)/2;
+  return{x:(e.clientX-b.left-ox)/sc,y:(e.clientY-b.top-oy)/sc,cx:e.clientX-b.left,cy:e.clientY-b.top}}
+function showLoupe(p){
+  const Z=4,S=140,src=S/Z*(cv.width/cv.getBoundingClientRect().width)*1;
+  lp.style.display='block';
+  const stageW=$('stage').clientWidth;
+  lp.style.left=Math.min(stageW-S-4,Math.max(4,p.cx-S/2))+'px';lp.style.top=Math.max(4,p.cy-S-40)+'px';
+  lx.imageSmoothingEnabled=false;lx.fillStyle='#000';lx.fillRect(0,0,S,S);
+  lx.drawImage(cv,p.x-src/2,p.y-src/2,src,src,0,0,S,S);
+  lx.strokeStyle='#ff5a36';lx.lineWidth=1.5;lx.beginPath();lx.moveTo(S/2,S/2-14);lx.lineTo(S/2,S/2-4);lx.moveTo(S/2,S/2+4);lx.lineTo(S/2,S/2+14);
+  lx.moveTo(S/2-14,S/2);lx.lineTo(S/2-4,S/2);lx.moveTo(S/2+4,S/2);lx.lineTo(S/2+14,S/2);lx.stroke();
+}
+let down=false;
+cv.addEventListener('pointerdown',e=>{if(!vid.videoWidth||!st.mode)return;down=true;cv.setPointerCapture(e.pointerId);draw();showLoupe(evPt(e))});
+cv.addEventListener('pointermove',e=>{if(down)showLoupe(evPt(e))});
+cv.addEventListener('pointerup',e=>{if(!down)return;down=false;lp.style.display='none';place(evPt(e))});
+cv.addEventListener('pointercancel',()=>{down=false;lp.style.display='none'});
+function place(p){
+  const pt={x:p.x,y:p.y};
+  if(st.mode==='rubber'){st.rubber=pt;saveCal();if(!st.plate)setMode('plate')}
+  else if(st.mode==='plate'){st.plate=pt;saveCal();if(!st.balls.length)setMode('ball')}
+  else if(st.mode==='ball'){
+    if(!axis()){toast('Tap the rubber and plate first');return}
+    st.relT=0;
+    st.balls=st.balls.filter(b=>b.f!==st.frame);st.balls.push({f:st.frame,x:pt.x,y:pt.y,k:'flight'});st.balls.sort((a,b)=>a.f-b.f);
+    // a tap before the current release frame moves release earlier; drop hand points at or after it
+    st.balls=st.balls.filter(b=>b.k!=='hand'||b.f<flight()[0].f);
+  }
+  compute();draw();hint();
+}
+$('bUndo').onclick=()=>{const fl=flight();if(fl.length)st.balls.splice(st.balls.indexOf(fl[fl.length-1]),1);compute();draw();hint()};
+$('bClear').onclick=()=>{st.balls=[];st.catch=null;st.relT=0;compute();draw();hint()};
+function hint(){
+  const h=$('hint');let m='';
+  if(!vid.videoWidth)m='Load a clip to start.';
+  else if(!st.rubber||st.mode==='rubber')m='Tap the front edge of the pitching rubber. Hold to see a magnifier, release to place.';
+  else if(!st.plate||st.mode==='plate')m='Tap the back point of home plate.';
+  else if(!st.balls.length)m='Step to the release frame (ball just out of the hand) and tap the ball.';
+  else if(st.balls.length<3)m='Run auto-track, or step ahead 15 to 20 frames at a time and tap the ball each time.';
+  else m='Check the red circles sit on the ball. Step to any wrong frame and tap to fix it.';
+  h.textContent=m;
+  $('s1').classList.toggle('done',!!vid.videoWidth);$('s2').classList.toggle('done',!!st.rubber);$('s3').classList.toggle('done',!!st.plate);
+  $('s4').classList.toggle('done',st.balls.length>0);$('s5').classList.toggle('done',st.balls.length>2);
+}
+
+const flight=()=>st.balls.filter(b=>b.k!=='hand');
+/* ---------- physics ---------- */
+// ball speed decays with distance: v(x)=v0*exp(-k x). Then x(t)=ln(1+k v0 t)/k and time over a distance d is (e^{kd}-1)/(k v0)
+const flightX=(v,t,k)=>Math.log(1+k*v*t)/k;
+// least-squares fit of s(t)=off+flightX(v,t): returns speed at t=0, offset and scatter
+function fitPts(pts,k){
+  const sse=v=>{const off=pts.reduce((s,p)=>s+p.s-flightX(v,p.t,k),0)/pts.length;return[pts.reduce((s,p)=>s+(p.s-flightX(v,p.t,k)-off)**2,0),off]};
+  let lo=20,hi=300;
+  for(let i=0;i<80;i++){const m1=lo+(hi-lo)/3,m2=hi-(hi-lo)/3;if(sse(m1)[0]<sse(m2)[0])hi=m2;else lo=m1}
+  const v=(lo+hi)/2,[e,off]=sse(v);
+  return{v,off,e,rms:pts.length>2?Math.sqrt(e/(pts.length-2)):null};
+}
+// quadratic least squares h(t)=a+bt+ct^2 (falls back to linear / constant)
+function polyAt(pts,t){
+  const n=pts.length;if(n===1)return pts[0].h;
+  const deg=n>=4?2:1,m=deg+1,A=Array.from({length:m},()=>new Array(m+1).fill(0));
+  for(const p of pts)for(let i=0;i<m;i++){for(let j=0;j<m;j++)A[i][j]+=p.t**(i+j);A[i][m]+=p.h*p.t**i}
+  for(let i=0;i<m;i++){let r=i;for(let j=i+1;j<m;j++)if(Math.abs(A[j][i])>Math.abs(A[r][i]))r=j;[A[i],A[r]]=[A[r],A[i]];
+    for(let j=0;j<m;j++)if(j!==i){const q=A[j][i]/A[i][i];for(let c=i;c<=m;c++)A[j][c]-=q*A[i][c]}}
+  return A.reduce((s,row,i)=>s+row[m]/row[i]*t**i,0);
+}
+function fitTrack(){
+  const k=kDrag(),C=capFps(),fl=flight();if(fl.length<2)return null;
+  const pts=fl.map(b=>({t:(b.f-fl[0].f)/C,...toField(b)}));
+  const F=fitPts(pts,k),tr=st.relT||0;
+  const ext=F.off+flightX(F.v,tr,k),v0=F.v/(1+k*F.v*tr);
+  const span=pts[pts.length-1].s-pts[0].s;
+  return{v0,rms:F.rms,ext,h:polyAt(pts,tr),span,tspan:pts[pts.length-1].t-tr,n:pts.length,tr};
+}
+const fmt=(x,d=1)=>Number.isFinite(x)?x.toFixed(d):'–';
+const ftin=ft=>{if(ft==null||!Number.isFinite(ft))return'–';const t=Math.round(ft*12);return Math.floor(t/12)+"' "+(t%12)+'"'};
+function compute(){
+  const f=st.fit=st.balls.length>=2&&axis()?fitTrack():null;
+  const set=(id,v)=>$(id).textContent=v;
+  $('bGoRel').disabled=!flight().length;$('bGoCatch').disabled=!st.catch;
+  if(!f){['rV','rP','rE','rH','rPl','rC'].forEach(i=>set(i,'–'));set('rVs','Mark the ball on 2 or more frames.');set('rT','time to plate –');$('quality').textContent='';$('bSave').disabled=true;st.result=null;return}
+  const k=kDrag(),corr=num('vCorr')||0,avg=num('avgExt')||6,mound=(num('moundIn')||0)/12;
+  const v0=f.v0/FT_PER_MPH+corr, v0f=v0*FT_PER_MPH;
+  const dA=PLATE_FRONT-f.ext, T=(Math.exp(k*dA)-1)/(k*v0f);
+  const vPlate=v0*Math.exp(-k*dA);
+  const perceived=v0*(Math.exp(k*(PLATE_FRONT-avg))-1)/(Math.exp(k*dA)-1);
+  const relH=f.h+mound;
+  set('rV',fmt(v0)+' mph');set('rVs',`from ${f.n} ball positions over ${fmt(f.span)} ft`);
+  set('rP',fmt(perceived)+' mph');set('rPs',`vs ${fmt(avg)} ft average extension (${perceived>=v0?'+':''}${fmt(perceived-v0)})`);
+  set('rE',fmt(f.ext,2)+' ft');set('rEs','rubber to release');set('rH',ftin(relH));set('rPl',fmt(vPlate)+' mph');set('rT',`time to plate ${fmt(T*1000,0)} ms`);
+  // quality: velocity uncertainty from timing quantization and position scatter
+  const q=$('quality');const warn=[];
+  if(f.ext<3||f.ext>9)warn.push('Extension looks off. Check the rubber and plate taps and the release frame.');
+  if(f.span<20)warn.push('Track covers under 20 ft. Mark the ball closer to the plate for a steadier number.');
+  if(v0<40||v0>110)warn.push('Velocity is out of the usual range. Check the frame rates.');
+  const unc=f.rms!=null?(f.rms/Math.max(f.span,1))*v0*2.5+0.3:null;
+  q.innerHTML='';const s=document.createElement('span');
+  s.textContent=(unc!=null?`Fit scatter ${fmt(f.rms*12,1)} in, rough uncertainty ±${fmt(unc)} mph. `:'Mark a third point to check the fit. ')+warn.join(' ');
+  if(warn.length)s.className='warn';q.append(s);
+  if(st.catch){const fl=flight(),tc=(st.catch.f-fl[0].f)/capFps()-(st.relT||0),sc=toField(st.catch).s;
+    set('rC',`Caught ${fmt(tc*1000,0)} ms after release`);
+    set('rCs',`Release at frame ${fmt(fl[0].f+(st.relT||0)*capFps())}. ${st.catch.glove?'Ball reached the glove':'Ball was last seen'} at frame ${st.catch.f}, ${fmt(sc)} ft from the rubber. Glove-timed release velocity ${fmt((Math.exp(k*(sc-f.ext))-1)/(k*tc)/FT_PER_MPH+corr)} mph.`)}
+  else{set('rC',`Release at frame ${flight()[0].f}`);set('rCs','No catch detected. Run Find pitch automatically to detect the glove.')}
+  $('bSave').disabled=false;
+  st.result={v:v0,perc:perceived,ext:f.ext,h:relH,vPlate,T,n:f.n,rms:f.rms};
+  // At normal-video frame rates the ball moves 2 to 4 ft between frames, too far to place the release point.
+  if(capFps()<100){set('rE','–');set('rEs','needs 120+ fps slo-mo');set('rP','–');set('rPs','needs 120+ fps slo-mo');set('rH','–');
+    Object.assign(st.result,{ext:null,perc:null,h:null});}
+}
+
+/* ---------- automatic detection ---------- */
+// Frames are analysed in a crop around the pitching lane (rubber to just past the plate, ground to 10 ft up).
+const BALL_FT=0.242,off=document.createElement('canvas'),ox=off.getContext('2d',{willReadFrequently:true});
+const fcache=new Map();let crop=null,stopReq=false;
+function setCrop(maxW=1600){
+  const P=[[-4,-1.5],[-4,10.5],[68,-1.5],[68,10.5]].map(([s,h])=>toPx(s,h));
+  const x0=Math.max(0,Math.floor(Math.min(...P.map(p=>p.x)))),x1=Math.min(vid.videoWidth,Math.ceil(Math.max(...P.map(p=>p.x))));
+  const y0=Math.max(0,Math.floor(Math.min(...P.map(p=>p.y)))),y1=Math.min(vid.videoHeight,Math.ceil(Math.max(...P.map(p=>p.y))));
+  const sc=Math.min(1,maxW/(x1-x0)),W=Math.max(8,Math.round((x1-x0)*sc)),H=Math.max(8,Math.round((y1-y0)*sc));
+  const key=[x0,y0,x1,y1,sc].join();if(!crop||crop.key!==key){fcache.clear();crop={x0,y0,w:x1-x0,h:y1-y0,sc,W,H,key}}
+  const ppf=axis().ppf*sc,C=capFps();
+  crop.d=BALL_FT*ppf;crop.stepMax=115*FT_PER_MPH/C*ppf;
+  crop.Amin=Math.max(2,0.12*crop.d*crop.d);crop.Amax=(crop.d+3)*(crop.d+0.6*crop.stepMax+3)*1.4+8;crop.ext=crop.d+crop.stepMax+6;
+}
+const fromC=(x,y)=>({x:crop.x0+x/crop.sc,y:crop.y0+y/crop.sc});
+function storeFrame(f){const fr=readCrop();fcache.set(f,fr);if(fcache.size>48)fcache.delete(fcache.keys().next().value);return fr}
+function readCrop(){
+  off.width=crop.W;off.height=crop.H;ox.drawImage(vid,crop.x0,crop.y0,crop.w,crop.h,0,0,crop.W,crop.H);
+  const d=ox.getImageData(0,0,crop.W,crop.H).data,n=crop.W*crop.H,g=new Uint8Array(n),wh=new Uint8Array(n);
+  for(let i=0,j=0;j<n;i+=4,j++){const r=d[i],G=d[i+1],b=d[i+2],mn=Math.min(r,G,b),mx=Math.max(r,G,b);g[j]=(r*77+G*150+b*29)>>8;wh[j]=mx-mn<55?mn:0}
+  return{g,wh};
+}
+// Streaming reader: plays the clip slowly and grabs every frame as it is shown, which is far faster than seeking
+// frame by frame. Any frame the browser skips is fetched by seeking instead.
+const S={on:false,last:-1,want:0,wait:null};
+const canStream='requestVideoFrameCallback' in HTMLVideoElement.prototype;
+async function streamStart(f){
+  if(!canStream)return;
+  S.on=true;S.last=f-1;vid.pause();
+  await new Promise(r=>{vid.addEventListener('seeked',r,{once:true});vid.currentTime=Math.max(0,f-0.5)/fileFps()});
+  vid.playbackRate=Math.min(1,Math.max(0.0625,20/fileFps()));
+  const cb=(now,m)=>{if(!S.on)return;
+    const f2=Math.round(m.mediaTime*fileFps());
+    if(f2>S.last){if(!fcache.has(f2))storeFrame(f2);S.last=f2;st.frame=f2;if(f2%6===0)draw()}
+    if(S.wait&&S.last>=S.wait.f){S.wait.r();S.wait=null}
+    if(S.last>S.want+30)vid.pause();
+    if(vid.ended){S.on=false;if(S.wait){S.wait.r();S.wait=null}return}
+    vid.requestVideoFrameCallback(cb)};
+  vid.requestVideoFrameCallback(cb);vid.play().catch(()=>{S.on=false});
+}
+function streamStop(){S.on=false;vid.pause();if(S.wait){S.wait.r();S.wait=null}}
+async function grab(f){
+  if(f>S.want)S.want=f;
+  if(fcache.has(f))return fcache.get(f);
+  if(S.on&&f>S.last&&f<=S.last+60){
+    if(vid.paused)vid.play().catch(()=>{});
+    await new Promise(r=>{S.wait={f,r};setTimeout(()=>{if(S.wait&&S.wait.f===f){S.wait=null;r()}},3000)});
+    if(fcache.has(f))return fcache.get(f);
+  }
+  const was=S.on;if(was)streamStop();
+  await seek(f);const fr=storeFrame(f);
+  if(was)await streamStart(f+1);
+  return fr;
+}
+// Three-frame difference isolates what moved in frame f. Returns ball-sized blobs and large blobs (glove, body).
+async function blobs(f,reg){return blobsFrom(await grab(f-1),await grab(f),await grab(f+1),f,reg)}
+function blobsFrom(A,M,B,f,reg){
+  const W=crop.W;
+  const x0=reg?Math.max(1,Math.floor(reg.x0)):1,x1=reg?Math.min(W-2,Math.ceil(reg.x1)):W-2,y0=reg?Math.max(1,Math.floor(reg.y0)):1,y1=reg?Math.min(crop.H-2,Math.ceil(reg.y1)):crop.H-2;
+  if(x1<=x0||y1<=y0)return{ball:[],big:[]};
+  const w=x1-x0+1,h=y1-y0+1,m=new Uint8Array(w*h);let sum=0;
+  for(let y=y0;y<=y1;y++){const r=y*W;for(let x=x0;x<=x1;x++){const i=r+x,b=M.g[i],v=Math.min(Math.abs(b-A.g[i]),Math.abs(B.g[i]-b));m[(y-y0)*w+x-x0]=v;sum+=v}}
+  const th=Math.max(16,sum/m.length*5+8),seen=new Uint8Array(w*h),ball=[],big=[],q=new Int32Array(w*h);
+  for(let i=0;i<m.length;i++){if(m[i]<th||seen[i])continue;
+    let qn=0,sx=0,sy=0,sw=0,cnt=0,wsum=0,bx0=1e9,bx1=-1,by0=1e9,by1=-1;q[qn++]=i;seen[i]=1;
+    while(qn){const j=q[--qn],x=j%w,y=(j/w)|0,wt=m[j];sx+=x*wt;sy+=y*wt;sw+=wt;cnt++;wsum+=M.wh[(y+y0)*W+x+x0];
+      if(x<bx0)bx0=x;if(x>bx1)bx1=x;if(y<by0)by0=y;if(y>by1)by1=y;
+      if(x>0&&!seen[j-1]&&m[j-1]>=th){seen[j-1]=1;q[qn++]=j-1}
+      if(x<w-1&&!seen[j+1]&&m[j+1]>=th){seen[j+1]=1;q[qn++]=j+1}
+      if(y>0&&!seen[j-w]&&m[j-w]>=th){seen[j-w]=1;q[qn++]=j-w}
+      if(y<h-1&&!seen[j+w]&&m[j+w]>=th){seen[j+w]=1;q[qn++]=j+w}}
+    const p=fromC(x0+sx/sw,y0+sy/sw),o={f,x:p.x,y:p.y,area:cnt,white:wsum/cnt,...toField(p)};
+    if(cnt>crop.Amax||bx1-bx0>crop.ext||by1-by0>crop.ext){if(cnt>crop.Amax)big.push(o)}
+    else if(cnt>=crop.Amin)ball.push(o);
+  }
+  ball.sort((a,b)=>b.white-a.white);if(ball.length>40)ball.length=40;
+  return{ball,big};
+}
+function progress(p,t){$('prog').hidden=p==null;if(p!=null)$('progBar').style.setProperty('--p',(p*100).toFixed(1)+'%');$('progTxt').textContent=t||''}
+$('bStop').onclick=()=>stopReq=true;
+
+// Scan forward, linking ball-sized moving blobs into tracks that head for the plate at 45 to 115 mph.
+// Links ball-sized moving blobs, frame by frame, into tracks that head for the plate at 45 to 115 mph.
+function makeScanner(C){
+  const vmin=45*FT_PER_MPH/C,vmax=115*FT_PER_MPH/C,minPts=C>=200?8:C>=100?6:4;
+  let chains=[],seeds=[];const S={best:null,stopAt:Infinity,bigs:new Map()};
+  const good=ch=>ch.pts.length>=minPts&&ch.pts[ch.pts.length-1].s-ch.pts[0].s>=12;
+  S.step=(f,cands,big)=>{
+    S.bigs.set(f,big.filter(b=>b.s>40));if(S.bigs.size>400)S.bigs.delete(S.bigs.keys().next().value);
+    const used=new Set();
+    for(const ch of chains.sort((a,b)=>b.pts.length-a.pts.length)){
+      if(ch.done)continue;
+      const L=ch.pts[ch.pts.length-1],gap=f-L.f,ps=L.s+ch.vs*gap,ph=L.h+ch.vh*gap,tol=0.3+0.2*gap;
+      let bc=null,bd=tol;
+      for(const c of cands){if(used.has(c))continue;const d=Math.hypot(c.s-ps,(c.h-ph)*1.3);if(d<bd){bd=d;bc=c}}
+      if(bc&&((bc.s-L.s)/gap<vmin*0.8||(bc.s-L.s)/gap>vmax*1.1))bc=null;   // must still move like a pitch
+      if(bc){used.add(bc);const vs=(bc.s-L.s)/gap,vh=(bc.h-L.h)/gap;const sm=ch.pts.length>3;ch.vs=sm?ch.vs*0.7+vs*0.3:vs;ch.vh=sm?ch.vh*0.7+vh*0.3:vh;ch.pts.push(bc)}
+      else if(gap>=3||(ch.pts.length<4&&gap>=2))ch.done=true;
+    }
+    for(const sd of seeds){const gap=f-sd.f;
+      for(const c of cands){if(used.has(c))continue;const ds=c.s-sd.s,dh=c.h-sd.h;
+        if(ds>=vmin*gap&&ds<=vmax*gap&&Math.abs(dh)<0.3*ds+0.1){used.add(c);chains.push({pts:[sd,c],vs:ds/gap,vh:dh/gap});sd.taken=true;break}}}
+    seeds=seeds.filter(s=>!s.taken&&f-s.f<2).concat(cands.filter(c=>!used.has(c)));
+    if(seeds.length>120)seeds=seeds.slice(-120);
+    chains=chains.filter(ch=>!ch.done||good(ch));
+    for(const ch of chains)if(good(ch)&&(!S.best||ch.pts.length>S.best.pts.length))S.best=ch;
+    if(S.best&&S.best.done&&S.stopAt===Infinity)S.stopAt=f+6;
+  };
+  S.result=()=>S.best?{pts:cleanTrack(S.best.pts),bigs:S.bigs}:null;
+  return S;
+}
+async function scanForPitch(from){
+  const sc=makeScanner(capFps()),end=st.nFrames-2;
+  for(let f=Math.max(1,from);f<=Math.min(end,sc.stopAt);f++){
+    if(stopReq)break;
+    if(f%4===0)progress((f-from)/Math.max(1,end-from),`Scanning frame ${f} of ${end}`);
+    const {ball,big}=await blobs(f);sc.step(f,ball,big);
+  }
+  return sc.result();
+}
+// Drop points that do not fit one free-flight curve, then keep the longest unbroken run.
+function cleanTrack(pts){
+  const C=capFps(),k=kDrag();let P=pts;
+  for(let it=0;it<4&&P.length>4;it++){
+    const t0=P[0].f,F=fitPts(P.map(p=>({t:(p.f-t0)/C,s:p.s})),k);
+    const hs=P.map(p=>({t:(p.f-t0)/C,h:p.h}));
+    const res=P.map(p=>{const t=(p.f-t0)/C;return Math.hypot(p.s-F.off-flightX(F.v,t,k),p.h-polyAt(hs,t))});
+    const med=[...res].sort((a,b)=>a-b)[res.length>>1],lim=Math.max(0.12,4*med);
+    const Q=P.filter((p,i)=>res[i]<lim);if(Q.length===P.length)break;P=Q;
+  }
+  let runs=[],cur=[];for(const p of P){if(cur.length&&p.f-cur[cur.length-1].f>3){runs.push(cur);cur=[]}cur.push(p)}runs.push(cur);
+  return runs.sort((a,b)=>b.length-a.length)[0];
+}
+
+// Follow the white ball backwards into the pitcher's hand, then find the release point.
+async function traceIntoHand(pts){
+  const C=capFps(),k=kDrag(),ppfC=axis().ppf*crop.sc;
+  const t0=pts[0].f,F=fitPts(pts.map(p=>({t:(p.f-t0)/C,s:p.s})),k);
+  const wRef=pts.map(p=>p.white).sort((x,y)=>x-y)[pts.length>>1]||200;
+  const wTh=Math.max(110,wRef*0.75);
+  const n3=Math.min(3,pts.length-1);
+  const back=[];let cur=pts[0],vs=F.v/C,vh=(pts[n3].h-pts[0].h)/Math.max(1,pts[n3].f-pts[0].f);
+  for(let f=t0-1,miss=0;f>=Math.max(0,t0-14)&&miss<2;f--){
+    const gap=cur.f-f,ps=cur.s-vs*gap,ph=cur.h-vh*gap,pp=toPx(ps,ph);
+    const fr=await grab(f),cxp=(pp.x-crop.x0)*crop.sc,cyp=(pp.y-crop.y0)*crop.sc,R=Math.max(4,(0.45+0.15*gap)*ppfC);
+    const x0=Math.max(0,Math.floor(cxp-R)),x1=Math.min(crop.W-1,Math.ceil(cxp+R)),y0=Math.max(0,Math.floor(cyp-R)),y1=Math.min(crop.H-1,Math.ceil(cyp+R));
+    if(x1<=x0||y1<=y0)break;
+    const w=x1-x0+1,hh=y1-y0+1,seen=new Uint8Array(w*hh);let bestB=null;
+    const white=(x,y)=>fr.wh[(y+y0)*crop.W+x+x0]>=wTh;
+    for(let y=0;y<hh;y++)for(let x=0;x<w;x++){const li=y*w+x;if(seen[li]||!white(x,y))continue;
+      const stk=[li];seen[li]=1;let n=0,sx=0,sy=0;
+      while(stk.length){const j=stk.pop(),jx=j%w,jy=(j/w)|0;n++;sx+=jx;sy+=jy;
+        for(const[nx,ny]of[[jx-1,jy],[jx+1,jy],[jx,jy-1],[jx,jy+1]]){if(nx<0||ny<0||nx>=w||ny>=hh)continue;const nj=ny*w+nx;if(seen[nj]||!white(nx,ny))continue;seen[nj]=1;stk.push(nj)}}
+      if(n>crop.Amax*1.5)continue;
+      const bx=x0+sx/n,by=y0+sy/n,dd=Math.hypot(bx-cxp,by-cyp);
+      if(dd<R&&(!bestB||dd<bestB.dd))bestB={dd,p:fromC(bx,by)}}
+    if(bestB){const fp=toField(bestB.p),g2=cur.f-f;
+      vs=Math.min(vs,Math.max(vs*0.6,(cur.s-fp.s)/g2));   // in the hand the ball only gets slower going back in time
+      cur={f,x:bestB.p.x,y:bestB.p.y,...fp};back.push(cur);miss=0}
+    else miss++;
+  }
+  // Points that sit on the free-flight curve are in flight; the rest are in the hand.
+  const tol=Math.max(0.06,3*(F.rms||0.02)),flightPts=[...pts],hand=[];
+  let inHand=false;
+  for(const b of back){const t=(b.f-t0)/C,res=(F.off+flightX(F.v,t,k))-b.s;
+    if(!inHand&&Math.abs(res)<tol)flightPts.unshift(b);else{inHand=true;hand.push(b)}}
+  // Sub-frame release: fit the last few in-hand positions with a quadratic (the ball is still speeding up)
+  // and find when its speed reaches the free-flight speed. That moment is the release.
+  let relT=0;
+  if(hand.length>=3){const f0=flightPts[0].f,F2=fitPts(flightPts.map(p=>({t:(p.f-f0)/C,s:p.s})),k);
+    const H=hand.slice(0,6).map(p=>({t:(p.f-f0)/C,h:p.s}));
+    // reuse polyAt's solver by sampling the fitted quadratic: speed = derivative estimated from two close samples
+    const tLo=H[H.length-1].t,dt=0.2/C;let t=H[0].t,found=null;
+    for(;t<=0;t+=dt){const sp=(polyAt(H,t+dt/2)-polyAt(H,t-dt/2))/dt;if(sp>=F2.v){found=t;break}}
+    relT=found==null?H[0].t:Math.max(tLo,Math.min(0,found));}
+  else if(hand.length)relT=(hand[0].f-flightPts[0].f)/C/2;
+  return{flight:flightPts,hand,relT};
+}
+
+// The catch: the frame after the ball was last seen, confirmed by a large moving blob (the glove) where the ball was headed.
+function findCatch(pts,bigs){
+  const L=pts[pts.length-1],P=pts[Math.max(0,pts.length-4)],gap=Math.max(1,L.f-P.f),vs=(L.s-P.s)/gap,vh=(L.h-P.h)/gap;
+  const ps=L.s+vs,ph=L.h+vh,pp=toPx(ps,ph);
+  let glove=false;
+  for(let f=L.f+1;f<=L.f+6;f++)for(const b of bigs.get(f)||[])if(Math.hypot(b.s-ps,b.h-ph)<2.5)glove=true;
+  return{f:L.f+1,x:pp.x,y:pp.y,glove:glove||L.s>56};
+}
+
+$('bAuto').onclick=()=>analyze($('autoRun').checked);
+async function analyze(autoSave){
+  if(!axis()){toast('Tap the rubber and plate first');setMode(st.rubber?'plate':'rubber');return}
+  if(st.playing)togglePlay();
+  const btn=$('bAuto');if(btn.disabled&&btn.dataset.busy)return;btn.disabled=true;btn.dataset.busy=1;stopReq=false;setCrop();
+  const from=st.frame>=st.nFrames-10?0:st.frame;let ok=false;
+  try{
+    fcache.clear();await streamStart(Math.max(0,from-1));
+    let r;try{r=await scanForPitch(from)}finally{streamStop()}
+    if(!r){toast(stopReq?'Stopped':'No pitch found. Check the frame rates, or tap the ball at release and use Track from here.');return}
+    progress(0.99,'Following the ball into the hand');
+    // At normal-video frame rates the hand moves too far between frames to follow, so release is put half a frame before the first free-flight point.
+    const h=capFps()>=100?await traceIntoHand(r.pts):{flight:r.pts,hand:[],relT:-0.5/capFps()};
+    st.balls=[...h.hand.map(b=>({f:b.f,x:b.x,y:b.y,k:'hand'})),...h.flight.map(b=>({f:b.f,x:b.x,y:b.y,k:'flight'}))].sort((a,b)=>a.f-b.f);
+    st.relT=h.relT;st.catch=findCatch(h.flight,r.bigs);
+    compute();await seek(h.flight[0].f);
+    ok=true;
+    if(autoSave&&st.result){savePitch();toast(`Found and saved pitch ${log.length}: ${fmt(st.result.v)} mph${Q.files.length>1&&Q.i<Q.files.length-1?'. Loading the next clip.':''}`)}
+    else toast(`Found the pitch: ${h.flight.length} frames of flight${h.hand.length?`, ball seen in the hand for ${h.hand.length}`:''}.`);
+  }finally{progress(null);btn.disabled=false;delete btn.dataset.busy;hint()}
+  // In a queue, move on after a saved pitch; stop on a miss so it can be fixed by hand.
+  if(ok&&autoSave&&Q.files.length>1&&Q.i<Q.files.length-1&&!stopReq)setTimeout(qNext,1500);
+}
+$('bGoRel').onclick=()=>{const fl=flight();if(fl.length)seek(fl[0].f)};
+$('bGoCatch').onclick=()=>{if(st.catch)seek(st.catch.f)};
+
+// Manual fallback: follow the ball forward from the last marked point.
+$('bTrack').onclick=async()=>{
+  const a=axis();
+  if(!a||!flight().length){toast('Tap rubber, plate, and the ball at release first');return}
+  const btn=$('bTrack');btn.disabled=true;btn.textContent='Tracking…';setCrop();stopReq=false;
+  try{
+    const C=capFps(),fl=flight();let last={...fl[fl.length-1],...toField(fl[fl.length-1])},vs,vh;
+    if(fl.length>=2){const p=toField(fl[fl.length-2]),g=last.f-fl[fl.length-2].f;vs=(last.s-p.s)/g;vh=(last.h-p.h)/g}else{vs=85*FT_PER_MPH/C;vh=0}
+    let miss=0,added=0;
+    for(let f=last.f+1;f<st.nFrames-1&&!stopReq;f++){
+      const gap=f-last.f,ps=last.s+vs*gap,ph=last.h+vh*gap,pp=toPx(ps,ph),R=(Math.abs(vs)*gap*1.2+0.8)*a.ppf*crop.sc;
+      const cxp=(pp.x-crop.x0)*crop.sc,cyp=(pp.y-crop.y0)*crop.sc;
+      const {ball}=await blobs(f,{x0:cxp-R,x1:cxp+R,y0:cyp-R,y1:cyp+R});
+      let b=null,bd=0.35+0.25*gap;for(const c of ball){const d=Math.hypot(c.s-ps,(c.h-ph)*1.3);if(d<bd){bd=d;b=c}}
+      if(b){const nvs=(b.s-last.s)/gap,nvh=(b.h-last.h)/gap;vs=added>1?vs*0.7+nvs*0.3:nvs;vh=added>1?vh*0.7+nvh*0.3:nvh;
+        last=b;st.balls=st.balls.filter(q=>q.f!==f);st.balls.push({f,x:b.x,y:b.y,k:'flight'});added++;miss=0;
+        st.balls.sort((p,q)=>p.f-q.f);compute();draw();
+        if(b.s>PLATE_FRONT+1)break;
+      }else if(++miss>3)break;
+    }
+    if(added)st.catch={f:last.f+1,...toPx(last.s+vs,last.h+vh),glove:last.s>56};
+    compute();draw();
+    toast(added?`Tracked ${added} frames. Check them by stepping through.`:'Could not find the ball. Tap it on a few frames instead.');
+  }finally{btn.disabled=false;btn.textContent='Track from here';hint()}
+};
+
+
+/* ---------- live camera ---------- */
+// Watches the camera, runs the same pitch detection on each frame as it arrives, and logs each pitch when it is caught.
+// Needs a page served over https outside Claude's viewer, which blocks the camera.
+$('bLive').onclick=()=>LV.on?liveStop():liveStart();
+$('bLiveStop').onclick=liveStop;
+async function liveStart(){
+  if(!navigator.mediaDevices?.getUserMedia){liveMsg();return}
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:240}}})}
+  catch(e){liveMsg(e);return}
+  if(st.playing)togglePlay();
+  Q.files=[];Q.i=-1;qShow();
+  LV.stream=stream;LV.on=true;LV.ring=[];LV.t0=null;LV.lastF=-1;LV.hold=0;
+  const tr=stream.getVideoTracks()[0],set=tr.getSettings();LV.fps=set.frameRate||30;
+  if(sloCap==null)sloCap=capFps();
+  $('capFps').value=$('fileFps').value=Math.round(LV.fps);
+  if(st.url){URL.revokeObjectURL(st.url);st.url=null}
+  vid.removeAttribute('src');vid.srcObject=stream;vid.muted=true;await vid.play().catch(()=>{});
+  await new Promise(r=>vid.videoWidth?r():vid.addEventListener('loadedmetadata',r,{once:true}));
+  cv.width=vid.videoWidth;cv.height=vid.videoHeight;$('stage').style.aspectRatio=vid.videoWidth+'/'+vid.videoHeight;
+  $('empty').style.display='none';document.querySelectorAll('button').forEach(b=>b.disabled=false);
+  ['bPlay','bM10','bM1','bP1','bP10','bTrack','bGoRel','bGoCatch','bAuto'].forEach(i=>$(i).disabled=true);$('scrub').disabled=true;
+  st.rubber=st.plate=null;st.balls=[];st.catch=null;st.relT=0;st.clip='live';st.nFrames=1e9;crop=null;
+  let cal=null;try{cal=JSON.parse(localStorage.getItem(calKey())||'null')}catch(e){}
+  if(cal&&cal.w===vid.videoWidth&&cal.h===vid.videoHeight){st.rubber=cal.rubber;st.plate=cal.plate}
+  setMode(axis()?'ball':'rubber');compute();
+  $('bLive').textContent='Stop live';$('liveBar').hidden=false;liveStatus();
+  if(LV.fps<100)toast(`Camera runs at ${Math.round(LV.fps)} fps here, so you'll get velocity only.`);
+  vid.requestVideoFrameCallback(liveFrame);
+}
+function liveMsg(e){
+  const blocked=!window.isSecureContext||(e&&/NotAllowed|Security|Permission/i.test(e.name||''));
+  toast(blocked?'The camera is blocked here. Open the hosted copy of this app for live mode.':'Could not open the camera'+(e?.name?': '+e.name:''));
+}
+function liveStatus(){$('liveTxt').textContent=!axis()?'Live: tap the rubber, then the plate':LV.ring.length<3?'Live: starting':'Live: watching for a pitch'}
+function liveStop(){
+  if(!LV.on)return;LV.on=false;LV.stream?.getTracks().forEach(t=>t.stop());LV.stream=null;vid.srcObject=null;
+  $('bLive').textContent='Live camera';$('liveBar').hidden=true;st.nFrames=1;
+  if(sloCap!=null){$('capFps').value=sloCap;sloCap=null}
+  $('empty').style.display='';hint();
+}
+function liveFrame(now,m){
+  if(!LV.on)return;
+  const t=m&&m.mediaTime?m.mediaTime:now/1000;if(LV.t0==null)LV.t0=t;
+  const f=Math.round((t-LV.t0)*LV.fps);
+  if(f>LV.lastF){
+    LV.lastF=f;st.frame=f;
+    if(axis()){
+      if(!crop||!LV.sc){setCrop(1200);LV.sc=makeScanner(LV.fps);LV.ring=[]}
+      LV.ring.push({f,fr:readCrop()});if(LV.ring.length>3)LV.ring.shift();
+      if(LV.ring.length===3&&performance.now()>LV.hold){
+        const[a,b,c]=LV.ring,r=blobsFrom(a.fr,b.fr,c.fr,b.f);LV.sc.step(b.f,r.ball,r.big);
+        if(LV.sc.best&&b.f>=LV.sc.stopAt)livePitch();
+        else if(!LV.sc.best&&b.f%(LV.fps*20|0)===0)LV.sc=makeScanner(LV.fps);
+      }
+    }
+    draw();if(f%15===0)liveStatus();
+  }
+  vid.requestVideoFrameCallback(liveFrame);
+}
+function livePitch(){
+  const r=LV.sc.result();LV.sc=makeScanner(LV.fps);LV.hold=performance.now()+1200;
+  if(!r||r.pts.length<3)return;
+  st.balls=r.pts.map(b=>({f:b.f,x:b.x,y:b.y,k:'flight'}));st.relT=-0.5/capFps();st.catch=findCatch(r.pts,r.bigs);
+  st.clip='Live '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'});
+  compute();
+  if(st.result){savePitch();$('liveTxt').textContent=`Pitch ${log.length}: ${fmt(st.result.v)} mph`;toast(`${fmt(st.result.v)} mph${st.result.ext!=null?`, ${fmt(st.result.ext,1)} ft extension`:''}`)}
+}
+/* ---------- log ---------- */
+const KEY='pitchvelo-log-v1';
+let log=[];try{log=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
+const saveLog=()=>{try{localStorage.setItem(KEY,JSON.stringify(log))}catch(e){}};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function renderLog(){
+  const tb=$('log').tBodies[0];
+  tb.innerHTML=log.map((p,i)=>{const dv=p.tv?p.v-p.tv:null;return`<tr>
+    <td>${i+1}</td><td>${esc(p.who)||'–'}${p.clip?`<br><small class="note">${esc(p.clip)}</small>`:''}</td><td>${fmt(p.v)}</td><td>${fmt(p.ext,2)}</td><td>${esc(ftin(p.h))}</td><td>${fmt(p.perc)}</td>
+    <td><input type="number" step="0.1" data-i="${i}" data-k="tv" value="${p.tv??''}" aria-label="Radar velocity"></td>
+    <td><input type="number" step="0.01" data-i="${i}" data-k="te" value="${p.te??''}" aria-label="Radar extension"></td>
+    <td>${dv==null?'–':(dv>0?'+':'')+fmt(dv)}</td><td><button data-del="${i}" aria-label="Delete pitch">✕</button></td></tr>`}).join('');
+  tb.querySelectorAll('input').forEach(inp=>inp.onchange=()=>{const v=parseFloat(inp.value);log[+inp.dataset.i][inp.dataset.k]=Number.isFinite(v)?v:null;saveLog();renderLog()});
+  tb.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{log.splice(+b.dataset.del,1);saveLog();renderLog()});
+  const stat=(arr)=>{if(!arr.length)return null;const m=arr.reduce((a,b)=>a+b,0)/arr.length;const sd=arr.length>1?Math.sqrt(arr.reduce((a,b)=>a+(b-m)**2,0)/(arr.length-1)):0;return{m,sd,n:arr.length}};
+  const dv=stat(log.filter(p=>p.tv).map(p=>p.v-p.tv)),de=stat(log.filter(p=>p.te&&p.ext!=null).map(p=>p.ext-p.te));
+  const card=(t,s,u,d)=>`<div class="kpi"><span>${t}</span><strong>${s?(s.m>0?'+':'')+fmt(s.m,d)+' '+u:'–'}</strong><small>${s?`±${fmt(s.sd,d)} spread, ${s.n} pitch${s.n>1?'es':''}`:'enter radar numbers'}</small></div>`;
+  $('cmp').innerHTML=card('App minus radar, velocity',dv,'mph',1)+card('App minus radar, extension',de,'ft',2)+
+    (dv&&dv.n>=3?`<div class="kpi"><span>Suggested correction</span><strong>${fmt(-dv.m+ (num('vCorr')||0))} mph</strong><button id="bApply" style="margin-top:6px">Apply</button></div>`:'');
+  const ap=$('bApply');if(ap)ap.onclick=()=>{$('vCorr').value=(-dv.m+(num('vCorr')||0)).toFixed(1);compute();renderLog();toast('Correction applied to new pitches')};
+}
+function savePitch(){log.push({...st.result,who:$('pitcher').value.trim(),clip:st.clip||'',at:new Date().toLocaleString(),tv:null,te:null,corr:num('vCorr')||0});saveLog();renderLog()}
+$('bSave').onclick=()=>{if(!st.result)return;savePitch();toast('Saved pitch '+log.length)};
+$('bCopy').onclick=async()=>{
+  const head='pitch,pitcher,clip,saved,velo_mph,perceived_mph,extension_ft,release_height_ft,plate_velo_mph,time_to_plate_ms,points,radar_velo,radar_ext,correction_mph';
+  const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
+  const rows=log.map((p,i)=>[i+1,q(p.who),q(p.clip),q(p.at),fmt(p.v,2),fmt(p.perc,2),fmt(p.ext,2),fmt(p.h,2),fmt(p.vPlate,2),fmt(p.T*1000,0),p.n,p.tv??'',p.te??'',p.corr].join(','));
+  try{await navigator.clipboard.writeText([head,...rows].join('\n'));toast('CSV copied. Paste it into a spreadsheet.')}catch(e){toast('Copy was blocked by the browser')}
+};
+let wipeArm=0;$('bWipe').onclick=()=>{if(Date.now()-wipeArm>3000){wipeArm=Date.now();toast('Tap Clear log again to confirm');return}log=[];saveLog();renderLog();toast('Log cleared')};
+addEventListener('claude:export',e=>e.detail.setRows('#log',log.map((p,i)=>({'#':i+1,Pitcher:p.who,Velo:fmt(p.v),Ext:fmt(p.ext,2),'Rel ht':ftin(p.h),Perceived:fmt(p.perc),'Radar velo':p.tv??'','Radar ext':p.te??''}))));
+renderLog();hint();
+window.__pv={st,compute,fitTrack,seek,load};
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('#capFps,#fileFps,#avgExt,#dragPct,#vCorr,#moundIn,#pitcher').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
