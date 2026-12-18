@@ -1,0 +1,239 @@
+// CameraController.swift
+// Runs the back camera at the highest frame rate the phone offers (240 fps on iPhone 8 and later)
+// and hands every frame to the PitchDetector on a background queue.
+
+import AVFoundation
+import SwiftUI
+
+final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    let session = AVCaptureSession()
+
+    @Published var fps: Double = 0             // frame rate the camera is set to
+    @Published var measuredFps: Double = 0     // frames actually arriving
+    @Published var bufferSize: CGSize = .zero  // camera image size in pixels (landscape)
+    @Published var authorized = true
+    @Published var running = false
+    @Published var zoom: CGFloat = 1
+    @Published var maxZoom: CGFloat = 1
+    @Published var formatText = ""
+
+    /// Called on the main queue for every detected pitch.
+    var onPitch: ((PitchTrack, Calibration) -> Void)?
+
+    private let output = AVCaptureVideoDataOutput()
+    private let sessionQueue = DispatchQueue(label: "pitchlab.session")
+    private let videoQueue = DispatchQueue(label: "pitchlab.video", qos: .userInteractive)
+    private var device: AVCaptureDevice?
+    private var detector: PitchDetector?
+    private var pendingCalibration: Calibration?
+    private var dragPct = 8.0
+    private var frameCount = 0
+    private var frameWindowStart = CACurrentMediaTime()
+
+    // MARK: setup
+
+    func start() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            configureAndRun()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { ok in
+                DispatchQueue.main.async {
+                    self.authorized = ok
+                    if ok { self.configureAndRun() }
+                }
+            }
+        default:
+            authorized = false
+        }
+    }
+
+    func stop() {
+        sessionQueue.async {
+            if self.session.isRunning { self.session.stopRunning() }
+            DispatchQueue.main.async { self.running = false }
+        }
+    }
+
+    private func configureAndRun() {
+        sessionQueue.async {
+            if self.device == nil { self.configure() }
+            if !self.session.isRunning { self.session.startRunning() }
+            DispatchQueue.main.async { self.running = self.session.isRunning }
+            // Let auto exposure settle, then switch to a fast shutter so the ball is sharp.
+            self.sessionQueue.asyncAfter(deadline: .now() + 1.5) { self.applyFastShutter(true) }
+        }
+    }
+
+    private func configure() {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        session.sessionPreset = .inputPriority
+
+        guard let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+              let input = try? AVCaptureDeviceInput(device: dev),
+              session.canAddInput(input) else { return }
+        session.addInput(input)
+        device = dev
+
+        // Pick the fastest format; among equally fast ones prefer 1920x1080, then larger.
+        var best: AVCaptureDevice.Format?
+        var bestScore = -1.0
+        for f in dev.formats {
+            let dims = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            let maxRate = f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0
+            let w = Double(dims.width), h = Double(dims.height)
+            if w > 1920 || h > 1080 { continue }
+            let sub = CMFormatDescriptionGetMediaSubType(f.formatDescription)
+            let fullRange = sub == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ? 0.5 : 0
+            let sizeScore = (w == 1920 && h == 1080) ? 2000.0 : w / 1000
+            let score = min(maxRate, 240) * 10000 + sizeScore + fullRange
+            if score > bestScore { bestScore = score; best = f }
+        }
+
+        if let f = best, (try? dev.lockForConfiguration()) != nil {
+            dev.activeFormat = f
+            let rate = min(240, f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 30)
+            let dur = CMTime(value: 1, timescale: CMTimeScale(rate.rounded()))
+            dev.activeVideoMinFrameDuration = dur
+            dev.activeVideoMaxFrameDuration = dur
+            if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
+            dev.unlockForConfiguration()
+            let dims = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            let maxZ = min(f.videoMaxZoomFactor, 4)
+            DispatchQueue.main.async {
+                self.fps = rate.rounded()
+                self.maxZoom = maxZ
+                self.formatText = "\(dims.width)x\(dims.height) at \(Int(rate.rounded())) fps"
+            }
+            makeDetector(fps: rate.rounded())
+        }
+
+        output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+        output.alwaysDiscardsLateVideoFrames = true
+        output.setSampleBufferDelegate(self, queue: videoQueue)
+        if session.canAddOutput(output) { session.addOutput(output) }
+        if let c = output.connection(with: .video), c.isVideoRotationAngleSupported(0) {
+            c.videoRotationAngle = 0    // keep the sensor's native landscape orientation
+        }
+    }
+
+    private func makeDetector(fps: Double) {
+        videoQueue.async {
+            let d = PitchDetector(fps: fps)
+            d.dragPct = self.dragPct
+            d.onPitch = { [weak self, weak d] track in
+                guard let self = self, let cal = d?.calib else { return }
+                DispatchQueue.main.async { self.onPitch?(track, cal) }
+            }
+            if let c = self.pendingCalibration { d.setCalibration(c) }
+            self.detector = d
+        }
+    }
+
+    // MARK: controls
+
+    func setCalibration(_ c: Calibration?) {
+        videoQueue.async {
+            self.pendingCalibration = c
+            self.detector?.setCalibration(c)
+        }
+    }
+
+    func setDrag(_ pct: Double) {
+        videoQueue.async {
+            self.dragPct = pct
+            self.detector?.dragPct = pct
+        }
+    }
+
+    func setZoom(_ z: CGFloat) {
+        sessionQueue.async {
+            guard let dev = self.device, (try? dev.lockForConfiguration()) != nil else { return }
+            let v = max(1, min(z, min(dev.activeFormat.videoMaxZoomFactor, 4)))
+            dev.videoZoomFactor = v
+            dev.unlockForConfiguration()
+            DispatchQueue.main.async { self.zoom = v }
+        }
+    }
+
+    /// A short shutter (1/1000 s) keeps the ball round instead of a streak. ISO is raised to keep brightness.
+    func applyFastShutter(_ on: Bool) {
+        sessionQueue.async {
+            guard let dev = self.device, (try? dev.lockForConfiguration()) != nil else { return }
+            defer { dev.unlockForConfiguration() }
+            if on, dev.isExposureModeSupported(.custom) {
+                let f = dev.activeFormat
+                var target = CMTime(value: 1, timescale: 1000)
+                if CMTimeCompare(target, f.minExposureDuration) < 0 { target = f.minExposureDuration }
+                if CMTimeCompare(target, f.maxExposureDuration) > 0 { target = f.maxExposureDuration }
+                let cur = CMTimeGetSeconds(dev.exposureDuration)
+                let ratio = cur > 0 ? cur / CMTimeGetSeconds(target) : 1
+                let iso = min(max(dev.iso * Float(ratio), f.minISO), f.maxISO)
+                dev.setExposureModeCustom(duration: target, iso: iso, completionHandler: nil)
+            } else if dev.isExposureModeSupported(.continuousAutoExposure) {
+                dev.exposureMode = .continuousAutoExposure
+            }
+        }
+    }
+
+    // MARK: frames
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard CVPixelBufferGetPlaneCount(pb) >= 2,
+              let yBase = CVPixelBufferGetBaseAddressOfPlane(pb, 0),
+              let uvBase = CVPixelBufferGetBaseAddressOfPlane(pb, 1) else { return }
+        let w = CVPixelBufferGetWidthOfPlane(pb, 0), h = CVPixelBufferGetHeightOfPlane(pb, 0)
+        let size = CGSize(width: w, height: h)
+        if size != lastSize {
+            lastSize = size
+            DispatchQueue.main.async { self.bufferSize = size }
+        }
+        let view = FrameView(y: UnsafePointer(yBase.assumingMemoryBound(to: UInt8.self)),
+                             yStride: CVPixelBufferGetBytesPerRowOfPlane(pb, 0),
+                             uv: UnsafePointer(uvBase.assumingMemoryBound(to: UInt8.self)),
+                             uvStride: CVPixelBufferGetBytesPerRowOfPlane(pb, 1),
+                             width: w, height: h)
+        detector?.process(view, time: t)
+
+        frameCount += 1
+        let now = CACurrentMediaTime()
+        if now - frameWindowStart >= 1 {
+            let m = Double(frameCount) / (now - frameWindowStart)
+            frameCount = 0
+            frameWindowStart = now
+            DispatchQueue.main.async { self.measuredFps = m }
+        }
+    }
+
+    private var lastSize: CGSize = .zero
+}
+
+/// Camera preview. The app runs in landscape (home button / bottom edge on the right), which matches the
+/// sensor's native orientation, so preview pixels map to buffer pixels with a plain scale and offset.
+struct CameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+
+    final class PreviewView: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    }
+
+    func makeUIView(context: Context) -> PreviewView {
+        let v = PreviewView()
+        v.backgroundColor = .black
+        v.previewLayer.session = session
+        v.previewLayer.videoGravity = .resizeAspect
+        return v
+    }
+
+    func updateUIView(_ v: PreviewView, context: Context) {
+        if let c = v.previewLayer.connection, c.isVideoRotationAngleSupported(0) {
+            c.videoRotationAngle = 0
+        }
+    }
+}

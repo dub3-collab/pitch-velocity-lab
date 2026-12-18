@@ -1,0 +1,286 @@
+// ContentView.swift
+// Landscape screen: live camera on the left with the calibration and the last pitch drawn on it,
+// numbers and controls on the right.
+
+import SwiftUI
+import AVFoundation
+import UIKit
+
+@main
+struct PitchLabApp: App {
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
+struct ContentView: View {
+    @StateObject private var camera = CameraController()
+    @StateObject private var store = Store()
+    @State private var calibStep = 0           // 0 off, 1 placing rubber, 2 placing plate
+    @State private var dragPoint: Pt? = nil     // point being placed, buffer pixels
+    @State private var tempRubber: Pt? = nil
+    @State private var last: LoggedPitch? = nil
+    @State private var lastTrack: [Pt] = []
+    @State private var lastCatch: Pt? = nil
+    @State private var showLog = false
+    @State private var showSettings = false
+    @State private var flash = false
+
+    private let gold = Color(red: 0.79, green: 0.64, blue: 0.36)
+
+    var body: some View {
+        HStack(spacing: 0) {
+            cameraArea
+            panel
+                .frame(width: 300)
+                .background(Color(white: 0.07))
+        }
+        .ignoresSafeArea(edges: .vertical)
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            camera.onPitch = handlePitch
+            camera.setDrag(store.settings.dragPct)
+            camera.start()
+            if let c = store.calibration { camera.setCalibration(c) }
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: camera.bufferSize) { _, size in
+            // A saved calibration only fits images of the size it was made on.
+            if let c = store.calibration, (Int(size.width) != c.width || Int(size.height) != c.height) {
+                store.calibration = nil
+                camera.setCalibration(nil)
+            }
+        }
+        .onChange(of: store.settings.dragPct) { _, v in camera.setDrag(v) }
+        .onChange(of: store.fastShutter) { _, v in camera.applyFastShutter(v) }
+        .sheet(isPresented: $showLog) { LogView(store: store) }
+        .sheet(isPresented: $showSettings) { SettingsView(store: store, camera: camera) }
+    }
+
+    // MARK: camera + overlay
+
+    private var cameraArea: some View {
+        GeometryReader { geo in
+            let map = Mapper(view: geo.size, buffer: camera.bufferSize)
+            ZStack {
+                CameraPreview(session: camera.session)
+                Canvas { ctx, _ in drawOverlay(ctx, map) }
+                    .allowsHitTesting(false)
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(placeGesture(map))
+                    .allowsHitTesting(calibStep > 0)
+                VStack {
+                    statusBar
+                    Spacer()
+                    if calibStep > 0 { calibHint }
+                }
+                .padding(10)
+                if flash {
+                    Rectangle().stroke(gold, lineWidth: 8).transition(.opacity)
+                }
+            }
+        }
+        .background(Color.black)
+    }
+
+    private var statusBar: some View {
+        HStack(spacing: 8) {
+            Circle().fill(camera.running ? Color.green : Color.red).frame(width: 10, height: 10)
+            Text(statusText).font(.system(size: 15, weight: .semibold))
+            Spacer()
+            Text(camera.measuredFps > 0 ? "\(Int(camera.measuredFps.rounded())) fps" : camera.formatText)
+                .font(.system(size: 13, weight: .medium).monospacedDigit())
+                .foregroundStyle(camera.measuredFps > 0 && camera.measuredFps < camera.fps * 0.85 ? Color.orange : Color.white.opacity(0.8))
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.black.opacity(0.55), in: Capsule())
+    }
+
+    private var statusText: String {
+        if !camera.authorized { return "Camera access is off. Turn it on in Settings, PitchLab." }
+        if calibStep == 1 { return "Drag to the front edge of the rubber" }
+        if calibStep == 2 { return "Drag to the back point of home plate" }
+        if store.calibration == nil { return "Tap Calibrate to set the rubber and plate" }
+        return "Watching for a pitch"
+    }
+
+    private var calibHint: some View {
+        HStack {
+            Text("Touch and drag. The crosshair sits above your finger. Lift to set it.")
+                .font(.system(size: 14))
+            Button("Cancel") { calibStep = 0; dragPoint = nil; tempRubber = nil }
+                .buttonStyle(.bordered)
+        }
+        .padding(10)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func placeGesture(_ map: Mapper) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { v in
+                let p = CGPoint(x: v.location.x, y: v.location.y - 70)   // keep the point visible above the finger
+                dragPoint = map.toBuffer(p)
+            }
+            .onEnded { _ in
+                guard let p = dragPoint else { return }
+                if calibStep == 1 {
+                    tempRubber = p
+                    calibStep = 2
+                } else if calibStep == 2, let r = tempRubber {
+                    let c = Calibration(rubber: r, plate: p, width: Int(camera.bufferSize.width), height: Int(camera.bufferSize.height))
+                    if c.isValid {
+                        store.calibration = c
+                        camera.setCalibration(c)
+                    }
+                    calibStep = 0
+                    tempRubber = nil
+                }
+                dragPoint = nil
+            }
+    }
+
+    private func drawOverlay(_ ctx: GraphicsContext, _ map: Mapper) {
+        let goldC = gold
+        func dot(_ p: Pt, _ c: Color, _ r: CGFloat = 6) {
+            let q = map.toView(p)
+            ctx.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)), with: .color(c))
+        }
+        func cross(_ p: Pt) {
+            let q = map.toView(p)
+            var path = Path()
+            path.move(to: CGPoint(x: q.x - 18, y: q.y)); path.addLine(to: CGPoint(x: q.x - 4, y: q.y))
+            path.move(to: CGPoint(x: q.x + 4, y: q.y)); path.addLine(to: CGPoint(x: q.x + 18, y: q.y))
+            path.move(to: CGPoint(x: q.x, y: q.y - 18)); path.addLine(to: CGPoint(x: q.x, y: q.y - 4))
+            path.move(to: CGPoint(x: q.x, y: q.y + 4)); path.addLine(to: CGPoint(x: q.x, y: q.y + 18))
+            ctx.stroke(path, with: .color(.red), lineWidth: 2)
+        }
+        let cal: Calibration? = calibStep == 0 ? store.calibration : nil
+        if let c = cal {
+            var line = Path()
+            line.move(to: map.toView(c.rubber)); line.addLine(to: map.toView(c.plate))
+            ctx.stroke(line, with: .color(goldC), lineWidth: 2)
+            for s in stride(from: 10.0, to: 60.0, by: 10.0) {
+                var t = Path()
+                t.move(to: map.toView(c.toPx(s: s, h: 0))); t.addLine(to: map.toView(c.toPx(s: s, h: 1.2)))
+                ctx.stroke(t, with: .color(goldC), lineWidth: 2)
+                ctx.draw(Text("\(Int(s))'").font(.system(size: 11, weight: .semibold)).foregroundColor(goldC),
+                         at: map.toView(c.toPx(s: s, h: 2)))
+            }
+            dot(c.rubber, goldC); dot(c.plate, goldC)
+        }
+        if let r = tempRubber { dot(r, goldC) }
+        if let p = dragPoint { cross(p) }
+        if calibStep == 0 {
+            for (i, p) in lastTrack.enumerated() { dot(p, i == 0 ? .white : Color(red: 1, green: 0.35, blue: 0.21), i == 0 ? 6 : 3) }
+            if let c = lastCatch {
+                let q = map.toView(c)
+                ctx.stroke(Path(CGRect(x: q.x - 14, y: q.y - 14, width: 28, height: 28)), with: .color(.green), lineWidth: 2)
+            }
+        }
+    }
+
+    // MARK: side panel
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let p = last {
+                resultCard(p)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("PitchLab").font(.system(size: 30, weight: .heavy)).foregroundStyle(gold)
+                    Text("Put the phone on a tripod beside the mound-to-plate line, far enough back to see the rubber and the plate. Calibrate once, then just pitch. Numbers appear after each catch.")
+                        .font(.system(size: 14)).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            TextField("Pitcher", text: $store.pitcher)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Button { calibStep = 1; dragPoint = nil } label: { Label("Calibrate", systemImage: "scope") }
+                    .buttonStyle(.borderedProminent).tint(gold).foregroundStyle(.black)
+                Button { showLog = true } label: { Label("Log \(store.log.count)", systemImage: "list.bullet") }
+                    .buttonStyle(.bordered)
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .padding(14)
+    }
+
+    private func resultCard(_ p: LoggedPitch) -> some View {
+        let m = p.metrics
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Pitch \(store.log.firstIndex(where: { $0.id == p.id }).map { $0 + 1 } ?? store.log.count)\(p.pitcher.isEmpty ? "" : " · " + p.pitcher)")
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(String(format: "%.1f", m.velo)).font(.system(size: 64, weight: .heavy).monospacedDigit()).foregroundStyle(gold)
+                Text("mph").font(.system(size: 18, weight: .semibold)).foregroundStyle(gold)
+            }
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                row("Perceived", m.perceived.map { String(format: "%.1f mph", $0) } ?? "needs 120+ fps")
+                row("Extension", m.extensionFt.map { String(format: "%.2f ft", $0) } ?? "needs 120+ fps")
+                row("Release height", m.releaseHeightFt.map { feetInches($0) } ?? "–")
+                row("At the plate", String(format: "%.1f mph", m.plateVelo))
+                row("Time to plate", String(format: "%.0f ms", m.timeToPlate * 1000))
+                row("Catch", m.gloveSeen ? (m.flightTime.map { String(format: "glove at %.0f ms", $0 * 1000) } ?? "seen") : "ball lost")
+            }
+            .font(.system(size: 15))
+            if m.points < 15 || (m.extensionFt.map { $0 < 3 || $0 > 9 } ?? false) {
+                Text("Short track. Check the calibration and lighting.").font(.system(size: 13)).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private func row(_ k: String, _ v: String) -> some View {
+        GridRow {
+            Text(k).foregroundStyle(.secondary)
+            Text(v).fontWeight(.semibold).monospacedDigit()
+        }
+    }
+
+    // MARK: pitch handling
+
+    private func handlePitch(_ track: PitchTrack, _ cal: Calibration) {
+        guard let m = PitchMetrics.compute(track: track, calib: cal, settings: store.settings) else { return }
+        let entry = LoggedPitch(pitcher: store.pitcher, metrics: m)
+        store.log.append(entry)
+        last = entry
+        lastTrack = (track.flight.first.map { [Pt(x: $0.x, y: $0.y)] } ?? []) +
+            track.flight.dropFirst().enumerated().filter { $0.offset % 3 == 0 }.map { Pt(x: $0.element.x, y: $0.element.y) }
+        lastCatch = track.catchInfo?.point
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        withAnimation(.easeOut(duration: 0.2)) { flash = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { withAnimation { flash = false } }
+        if store.announce {
+            let u = AVSpeechUtterance(string: String(format: "%.1f", m.velo))
+            u.rate = 0.55
+            Speaker.shared.speak(u)
+        }
+    }
+}
+
+enum Speaker { static let shared = AVSpeechSynthesizer() }
+
+func feetInches(_ ft: Double) -> String {
+    let t = Int((ft * 12).rounded())
+    return "\(t / 12)' \(t % 12)\""
+}
+
+/// Maps between camera-buffer pixels and points in the preview (aspect fit, same orientation).
+struct Mapper {
+    let view: CGSize
+    let buffer: CGSize
+    private var scale: CGFloat {
+        guard buffer.width > 0, buffer.height > 0 else { return 1 }
+        return min(view.width / buffer.width, view.height / buffer.height)
+    }
+    private var offset: CGPoint {
+        CGPoint(x: (view.width - buffer.width * scale) / 2, y: (view.height - buffer.height * scale) / 2)
+    }
+    func toView(_ p: Pt) -> CGPoint { CGPoint(x: offset.x + CGFloat(p.x) * scale, y: offset.y + CGFloat(p.y) * scale) }
+    func toBuffer(_ p: CGPoint) -> Pt { Pt(x: Double((p.x - offset.x) / scale), y: Double((p.y - offset.y) / scale)) }
+}
