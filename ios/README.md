@@ -27,10 +27,13 @@ A paid Apple Developer account ($99/year) extends that to a year and allows Test
 
 - Tripod, phone sideways (charging port on the right), perpendicular to the rubber-to-plate line, far
   enough back that the rubber and the plate are both in view. Zoom in Settings if needed, before calibrating.
-- Tap **Calibrate**, drag the crosshair to the front edge of the rubber, lift, then to the back point of home plate.
+- Pick the setup (Bullpen, Catch, Net/wall). In the bullpen press **Find** (or turn on automatic finding in Settings) to locate
+  the rubber and plate. For catch play or a net, set the distance with the stepper and tap the thrower's spot and the target.
+- Pick the pitch type in the side panel; it is saved with each pitch and can be changed in the Log.
+- To place the marks by hand, tap **Tap**, drag the crosshair to the front edge of the rubber, lift, then to the back point of home plate.
   Gold ticks then mark every 10 ft; check that they look right. The calibration is kept until you change zoom.
 - Pitch. After each catch the numbers appear, the screen flashes and the phone says the velocity.
-- **Log** shows every pitch. Type in the Trackman or Rapsodo numbers to see how far off the app is, apply the
+- **Log** shows a session summary (per pitcher and pitch type: count, top and average velocity, IVB, extension) and every pitch. Type in the Trackman or Rapsodo numbers to see how far off the app is, apply the
   suggested correction, and export a CSV.
 - The status bar shows the frame rate actually arriving. If it shows well under 240 (orange), the phone is too hot
   or in Low Power Mode.

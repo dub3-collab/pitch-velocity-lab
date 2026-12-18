@@ -13,6 +13,23 @@ struct LogView: View {
                 Section {
                     comparison
                 }
+                if !store.log.isEmpty {
+                    Section("Session summary") {
+                        ForEach(store.summary) { r in
+                            HStack(spacing: 12) {
+                                Text(r.pitcher).bold()
+                                Text(r.type).foregroundStyle(.secondary)
+                                Text("\(r.count)×")
+                                Spacer()
+                                Text(String(format: "top %.1f", r.top))
+                                Text(String(format: "avg %.1f", r.avg))
+                                if let i = r.ivb { Text(String(format: "%.0f in IVB", i)) }
+                                if let e = r.ext { Text(String(format: "%.2f ft", e)) }
+                            }
+                            .font(.subheadline.monospacedDigit())
+                        }
+                    }
+                }
                 Section("Pitches") {
                     if store.log.isEmpty {
                         Text("No pitches yet.").foregroundStyle(.secondary)
@@ -84,6 +101,11 @@ struct PitchRow: View {
             HStack {
                 Text("#\(number)").font(.headline)
                 Text(p.pitcher.isEmpty ? "–" : p.pitcher)
+                Picker("Type", selection: Binding(get: { p.type ?? "" }, set: { p.type = $0.isEmpty ? nil : $0 })) {
+                    Text("Type").tag("")
+                    ForEach(pitchTypes, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.menu)
                 Spacer()
                 Text(p.date, style: .time).foregroundStyle(.secondary).font(.caption)
             }
@@ -91,7 +113,7 @@ struct PitchRow: View {
                 Text(String(format: "%.1f mph", p.metrics.velo)).bold()
                 Text(p.metrics.perceived.map { String(format: "%.1f perceived", $0) } ?? "")
                 Text(p.metrics.extensionFt.map { String(format: "%.2f ft ext", $0) } ?? "")
-                Text(p.metrics.releaseHeightFt.map { feetInches($0) + " rel" } ?? "")
+                Text(p.metrics.ivb.map { String(format: "%.0f in IVB", $0) } ?? "")
             }
             .font(.subheadline.monospacedDigit())
             HStack {

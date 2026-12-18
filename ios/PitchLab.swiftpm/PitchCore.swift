@@ -146,9 +146,17 @@ struct Physics {
 
     /// Least-squares polynomial (quadratic with 4+ points, else linear) evaluated at t.
     static func polyAt(_ pts: [(t: Double, h: Double)], _ t: Double) -> Double {
+        let c = polyCoef(pts)
+        var out = 0.0
+        for (i, ci) in c.enumerated() { out += ci * pow(t, Double(i)) }
+        return out
+    }
+
+    /// Coefficients c0, c1(, c2) of the least-squares fit.
+    static func polyCoef(_ pts: [(t: Double, h: Double)]) -> [Double] {
         let n = pts.count
-        if n == 0 { return 0 }
-        if n == 1 { return pts[0].h }
+        if n == 0 { return [0] }
+        if n == 1 { return [pts[0].h] }
         let deg = n >= 4 ? 2 : 1, m = deg + 1
         var A = [[Double]](repeating: [Double](repeating: 0, count: m + 1), count: m)
         for p in pts {
@@ -161,15 +169,13 @@ struct Physics {
             var r = i
             for j in (i + 1)..<m where abs(A[j][i]) > abs(A[r][i]) { r = j }
             A.swapAt(i, r)
-            if abs(A[i][i]) < 1e-12 { return pts.map { $0.h }.reduce(0, +) / Double(n) }
+            if abs(A[i][i]) < 1e-12 { return [pts.map { $0.h }.reduce(0, +) / Double(n)] }
             for j in 0..<m where j != i {
                 let q = A[j][i] / A[i][i]
                 for c in i...m { A[j][c] -= q * A[i][c] }
             }
         }
-        var out = 0.0
-        for i in 0..<m { out += A[i][m] / A[i][i] * pow(t, Double(i)) }
-        return out
+        return (0..<m).map { A[$0][m] / A[$0][$0] }
     }
 }
 
@@ -194,6 +200,8 @@ struct PitchMetrics: Codable, Equatable {
     var gloveSeen: Bool
     var throwDistance: Double? = nil // release to glove, ft
     var bullpen: Bool = true
+    var ivb: Double? = nil           // induced vertical break, inches
+    var vaa: Double? = nil           // vertical approach angle, degrees
 
     static func compute(track: PitchTrack, calib: Calibration, settings: PitchSettings) -> PitchMetrics? {
         let fl = track.flight
@@ -205,13 +213,19 @@ struct PitchMetrics: Codable, Equatable {
         let tr = track.relT
         let ext = F.off + Physics.flightX(F.v, tr, k)
         let vRel = F.v / (1 + k * F.v * tr)
-        let v0 = vRel / FT_PER_MPH + settings.correctionMph
-        let v0f = v0 * FT_PER_MPH
+        // Radar and Trackman report total speed: add the up/down part of the release velocity.
+        let hp = fl.map { (t: Double($0.f - f0) / C, h: $0.h) }
+        let hc = Physics.polyCoef(hp)
+        let c1 = hc.count > 1 ? hc[1] : 0, c2 = hc.count > 2 ? hc[2] : 0
+        let vh = { (t: Double) -> Double in c1 + 2 * c2 * t }
+        let vh0 = fl.count >= 4 ? vh(tr) : 0
+        let v0 = hypot(vRel, vh0) / FT_PER_MPH + settings.correctionMph
+        let v0f = vRel + settings.correctionMph * FT_PER_MPH
         let dA = calib.target - ext
         let T = (exp(k * dA) - 1) / (k * v0f)
         let vPlate = v0 * exp(-k * dA)
         let perceived = v0 * (exp(k * (calib.target - settings.avgExtension)) - 1) / (exp(k * dA) - 1)
-        let relH = Physics.polyAt(fl.map { (t: Double($0.f - f0) / C, h: $0.h) }, tr) + (calib.bullpen ? settings.moundInches / 12 : 0)
+        let relH = Physics.polyAt(hp, tr) + (calib.bullpen ? settings.moundInches / 12 : 0)
 
         var flightTime: Double? = nil, catchDist: Double? = nil, thrown: Double? = nil
         if let c = track.catchInfo {
@@ -221,6 +235,11 @@ struct PitchMetrics: Codable, Equatable {
             if c.glove { thrown = catchDist! - ext }
         }
         let slow = C < 100, pen = calib.bullpen
+        // Trackman-style movement: induced vertical break (ride compared with gravity alone) and approach angle.
+        let tilt = pen ? atan((10.0 / 12) / 60.5) : 0
+        let haveBreak = !slow && fl.count >= 10
+        let ivb: Double? = haveBreak ? 0.5 * (2 * c2 + 32.174 * cos(tilt)) * T * T * 12 : nil
+        let vaa: Double? = haveBreak && pen ? (atan2(vh(tr + T), v0f * exp(-k * dA)) - tilt) * 180 / .pi : nil
         return PitchMetrics(velo: v0, plateVelo: vPlate, timeToPlate: T,
                             extensionFt: slow || !pen ? nil : ext,
                             releaseHeightFt: slow ? nil : relH,
@@ -228,7 +247,7 @@ struct PitchMetrics: Codable, Equatable {
                             points: fl.count, scatterIn: F.rms.map { $0 * 12 },
                             flightTime: flightTime, catchDistance: catchDist,
                             gloveSeen: track.catchInfo?.glove ?? false,
-                            throwDistance: thrown, bullpen: pen)
+                            throwDistance: thrown, bullpen: pen, ivb: ivb, vaa: vaa)
     }
 }
 

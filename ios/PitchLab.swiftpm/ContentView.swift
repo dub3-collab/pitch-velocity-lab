@@ -226,6 +226,11 @@ struct ContentView: View {
             }
             TextField(store.isBullpen ? "Pitcher" : "Thrower", text: $store.pitcher)
                 .textFieldStyle(.roundedBorder)
+            Picker("Pitch type", selection: $store.pitchType) {
+                Text("Pitch type: none").tag("")
+                ForEach(pitchTypes, id: \.self) { Text("Pitch type: " + $0).tag($0) }
+            }
+            .pickerStyle(.menu)
             HStack {
                 if store.isBullpen {
                     Button { findMarks() } label: { Label("Find", systemImage: "wand.and.stars") }
@@ -256,6 +261,8 @@ struct ContentView: View {
                 if m.bullpen {
                     row("Perceived", m.perceived.map { String(format: "%.1f mph", $0) } ?? "needs 120+ fps")
                     row("Extension", m.extensionFt.map { String(format: "%.2f ft", $0) } ?? "needs 120+ fps")
+                    row("Vertical break", m.ivb.map { String(format: "%.1f in", $0) } ?? "–")
+                    row("Approach angle", m.vaa.map { String(format: "%.1f°", $0) } ?? "–")
                 } else {
                     row("Thrown", m.throwDistance.map { String(format: "%.0f ft", $0) } ?? "–")
                 }
@@ -306,7 +313,7 @@ struct ContentView: View {
 
     private func handlePitch(_ track: PitchTrack, _ cal: Calibration) {
         guard let m = PitchMetrics.compute(track: track, calib: cal, settings: store.settings) else { return }
-        let entry = LoggedPitch(pitcher: store.pitcher, metrics: m)
+        let entry = LoggedPitch(pitcher: store.pitcher, metrics: m, type: store.pitchType.isEmpty ? nil : store.pitchType)
         store.log.append(entry)
         last = entry
         lastTrack = (track.flight.first.map { [Pt(x: $0.x, y: $0.y)] } ?? []) +

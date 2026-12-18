@@ -59,6 +59,7 @@ input[type=number],input[type=text],select{font:16px Inter,sans-serif;min-height
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
 td input{min-height:36px;width:80px}
+td select{min-height:36px;width:76px;padding:0 4px}
 .scroll{overflow-x:auto}
 .cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:10px 0}
 details summary{cursor:pointer;font-weight:600;min-height:32px}
@@ -117,8 +118,9 @@ ul.tips li{margin:4px 0}
   <section style="margin-top:16px">
     <h2>Pitch log and radar comparison</h2>
     <p class="note">Save each pitch, then type in the Trackman or Rapsodo reading for the same pitch. The averages below show how far the app is off, and you can apply that as a correction.</p>
+    <div id="summary"></div>
     <div class="cmp" id="cmp"></div>
-    <div class="scroll"><table class="stack" id="log"><thead><tr><th>#</th><th>Pitcher</th><th>Velo</th><th>Ext</th><th>Rel ht</th><th>Perceived</th><th>Radar velo</th><th>Radar ext</th><th>Δ velo</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="scroll"><table class="stack" id="log"><thead><tr><th>#</th><th>Pitcher</th><th>Type</th><th>Velo</th><th>Ext</th><th>Rel ht</th><th>Perceived</th><th>IVB</th><th>Radar velo</th><th>Radar ext</th><th>Δ velo</th><th></th></tr></thead><tbody></tbody></table></div>
     <div class="bar"><button id="bCopy">Copy log as CSV</button><button id="bWipe">Clear log</button></div>
     <p class="note">The log is kept in this browser only. Copy it into a spreadsheet to keep it.</p>
   </section>
@@ -157,12 +159,15 @@ ul.tips li{margin:4px 0}
       <div class="kpi"><span>Extension</span><strong id="rE">–</strong><small id="rEs">rubber to release</small></div>
       <div class="kpi"><span>Release height</span><strong id="rH">–</strong><small>above plate level</small></div>
       <div class="kpi"><span>Velocity at plate</span><strong id="rPl">–</strong><small id="rT">time to plate –</small></div>
+      <div class="kpi"><span>Induced vertical break</span><strong id="rB">–</strong><small id="rBs">ride vs gravity alone</small></div>
+      <div class="kpi"><span>Vertical approach angle</span><strong id="rA">–</strong><small id="rAs">at the plate</small></div>
       <div class="kpi full"><span>Release and catch</span><strong id="rC" style="font-size:28px">–</strong><small id="rCs">Run Find pitch automatically to detect the glove.</small>
         <div class="bar"><button id="bGoRel" disabled>Go to release</button><button id="bGoCatch" disabled>Go to catch</button></div></div>
     </div>
     <p class="note" id="quality"></p>
     <div class="grid2" style="margin-top:8px">
-      <label class="full">Pitcher / label<input type="text" id="pitcher" placeholder="e.g. #34 bullpen"></label>
+      <label>Pitcher / label<input type="text" id="pitcher" placeholder="e.g. #34"></label>
+      <label>Pitch type<select id="ptype"><option value="">–</option><option>FB</option><option>2S</option><option>CT</option><option>SL</option><option>SW</option><option>CB</option><option>CH</option><option>SPL</option><option>KN</option><option>Throw</option></select></label>
     </div>
     <div class="bar"><button class="pri" id="bSave" disabled>Save pitch to log</button></div>
 
@@ -396,13 +401,14 @@ function fitPts(pts,k){
   return{v,off,e,rms:pts.length>2?Math.sqrt(e/(pts.length-2)):null};
 }
 // quadratic least squares h(t)=a+bt+ct^2 (falls back to linear / constant)
-function polyAt(pts,t){
-  const n=pts.length;if(n===1)return pts[0].h;
+function polyAt(pts,t){const c=polyCoef(pts);return c.reduce((s,ci,i)=>s+ci*t**i,0)}
+function polyCoef(pts){
+  const n=pts.length;if(n===1)return[pts[0].h];
   const deg=n>=4?2:1,m=deg+1,A=Array.from({length:m},()=>new Array(m+1).fill(0));
   for(const p of pts)for(let i=0;i<m;i++){for(let j=0;j<m;j++)A[i][j]+=p.t**(i+j);A[i][m]+=p.h*p.t**i}
   for(let i=0;i<m;i++){let r=i;for(let j=i+1;j<m;j++)if(Math.abs(A[j][i])>Math.abs(A[r][i]))r=j;[A[i],A[r]]=[A[r],A[i]];
     for(let j=0;j<m;j++)if(j!==i){const q=A[j][i]/A[i][i];for(let c=i;c<=m;c++)A[j][c]-=q*A[i][c]}}
-  return A.reduce((s,row,i)=>s+row[m]/row[i]*t**i,0);
+  return A.map((row,i)=>row[m]/row[i]);
 }
 function fitTrack(){
   const k=kDrag(),C=capFps(),fl=flight();if(fl.length<2)return null;
@@ -410,7 +416,9 @@ function fitTrack(){
   const F=fitPts(pts,k),tr=st.relT||0;
   const ext=F.off+flightX(F.v,tr,k),v0=F.v/(1+k*F.v*tr);
   const span=pts[pts.length-1].s-pts[0].s;
-  return{v0,rms:F.rms,ext,h:polyAt(pts,tr),span,tspan:pts[pts.length-1].t-tr,n:pts.length,tr};
+  // vertical motion: h(t)=c0+c1 t+c2 t^2 gives launch angle, vertical acceleration (for break) and approach angle
+  const c=polyCoef(pts),vh=t=>(c[1]||0)+2*(c[2]||0)*t,ah=pts.length>=10?2*(c[2]||0):null;
+  return{v0,rms:F.rms,ext,h:polyAt(pts,tr),span,tspan:pts[pts.length-1].t-tr,n:pts.length,tr,vh,ah,vh0:pts.length>=4?vh(tr):0};
 }
 const fmt=(x,d=1)=>Number.isFinite(x)?x.toFixed(d):'–';
 const ftin=ft=>{if(ft==null||!Number.isFinite(ft))return'–';const t=Math.round(ft*12);return Math.floor(t/12)+"' "+(t%12)+'"'};
@@ -418,10 +426,16 @@ function compute(){
   const f=st.fit=st.balls.length>=2&&axis()?fitTrack():null;
   const set=(id,v)=>$(id).textContent=v;
   $('bGoRel').disabled=!flight().length;$('bGoCatch').disabled=!st.catch;
-  if(!f){['rV','rP','rE','rH','rPl','rC'].forEach(i=>set(i,'–'));set('rVs','Mark the ball on 2 or more frames.');set('rT','time to plate –');$('quality').textContent='';$('bSave').disabled=true;st.result=null;return}
+  if(!f){['rV','rP','rE','rH','rPl','rC','rB','rA'].forEach(i=>set(i,'–'));set('rVs','Mark the ball on 2 or more frames.');set('rT','time to plate –');$('quality').textContent='';$('bSave').disabled=true;st.result=null;return}
   const k=kDrag(),corr=num('vCorr')||0,avg=num('avgExt')||6,mound=(num('moundIn')||0)/12;
-  const v0=f.v0/FT_PER_MPH+corr, v0f=v0*FT_PER_MPH;
+  // Radar and Trackman report total speed, so add the up/down part of the release velocity to the speed along the line.
+  const vTot=Math.hypot(f.v0,f.vh0);
+  const v0=vTot/FT_PER_MPH+corr, v0f=f.v0+corr*FT_PER_MPH;
   const dA=TARGET()-f.ext, T=(Math.exp(k*dA)-1)/(k*v0f);
+  // Trackman-style movement (bullpen, slo-mo only): induced vertical break and vertical approach angle.
+  const tilt=isPen()?Math.atan((10/12)/60.5):0;
+  const ivb=f.ah!=null&&capFps()>=100?0.5*(f.ah+32.174*Math.cos(tilt))*T*T*12:null;
+  const vaa=f.ah!=null&&capFps()>=100?Math.atan2(f.vh(f.tr+T),v0f*Math.exp(-k*dA))*180/Math.PI-tilt*180/Math.PI:null;
   const vPlate=v0*Math.exp(-k*dA);
   const perceived=v0*(Math.exp(k*(TARGET()-avg))-1)/(Math.exp(k*dA)-1);
   const relH=f.h+mound;
@@ -443,7 +457,9 @@ function compute(){
     set('rCs',`Release at frame ${fmt(fl[0].f+(st.relT||0)*capFps())}. ${st.catch.glove?'Ball reached the glove':'Ball was last seen'} at frame ${st.catch.f}, ${fmt(sc)} ft from the ${isPen()?'rubber':'thrower'}. Glove-timed release velocity ${fmt((Math.exp(k*(sc-f.ext))-1)/(k*tc)/FT_PER_MPH+corr)} mph.`)}
   else{set('rC',`Release at frame ${flight()[0].f}`);set('rCs','No catch detected. Run Find pitch automatically to detect the glove.')}
   $('bSave').disabled=false;
-  st.result={v:v0,perc:perceived,ext:f.ext,h:relH,vPlate,T,n:f.n,rms:f.rms};
+  st.result={v:v0,perc:perceived,ext:f.ext,h:relH,vPlate,T,n:f.n,rms:f.rms,ivb,vaa:isPen()?vaa:null};
+  set('rB',ivb==null?'–':fmt(ivb)+' in');set('rBs',ivb==null?(capFps()<100?'needs 120+ fps slo-mo':'needs a longer track'):'ride vs gravity alone, approximate');
+  set('rA',st.result.vaa==null?'–':fmt(st.result.vaa)+'°');set('rAs',isPen()?'at the plate, approximate':'bullpen only');
   // At normal-video frame rates the ball moves 2 to 4 ft between frames, too far to place the release point.
   if(!isPen()){set('rE','–');set('rEs','bullpen only');set('rP','–');set('rPs','bullpen only');set('rH',ftin(f.h));st.result.h=f.h;Object.assign(st.result,{ext:null,perc:null})}
   if(capFps()<100){set('rE','–');set('rEs','needs 120+ fps slo-mo');set('rP','–');set('rPs','needs 120+ fps slo-mo');set('rH','–');
@@ -871,10 +887,12 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function renderLog(){
   const tb=$('log').tBodies[0];
   tb.innerHTML=log.map((p,i)=>{const dv=p.tv?p.v-p.tv:null;return`<tr>
-    <td>${i+1}</td><td>${esc(p.who)||'–'}${p.clip?`<br><small class="note">${esc(p.clip)}</small>`:''}</td><td>${fmt(p.v)}</td><td>${fmt(p.ext,2)}</td><td>${esc(ftin(p.h))}</td><td>${fmt(p.perc)}</td>
+    <td>${i+1}</td><td>${esc(p.who)||'–'}${p.clip?`<br><small class="note">${esc(p.clip)}</small>`:''}</td><td><select data-i="${i}" data-k="type" aria-label="Pitch type">${PTYPES.map(t=>`<option${(p.type||'')===t?' selected':''}>${t}</option>`).join('')}</select></td><td>${fmt(p.v)}</td><td>${fmt(p.ext,2)}</td><td>${esc(ftin(p.h))}</td><td>${fmt(p.perc)}</td><td>${fmt(p.ivb)}</td>
     <td><input type="number" step="0.1" data-i="${i}" data-k="tv" value="${p.tv??''}" aria-label="Radar velocity"></td>
     <td><input type="number" step="0.01" data-i="${i}" data-k="te" value="${p.te??''}" aria-label="Radar extension"></td>
     <td>${dv==null?'–':(dv>0?'+':'')+fmt(dv)}</td><td><button data-del="${i}" aria-label="Delete pitch">✕</button></td></tr>`}).join('');
+  tb.querySelectorAll('select').forEach(sel=>sel.onchange=()=>{log[+sel.dataset.i].type=sel.value;saveLog();renderLog()});
+  renderSummary();
   tb.querySelectorAll('input').forEach(inp=>inp.onchange=()=>{const v=parseFloat(inp.value);log[+inp.dataset.i][inp.dataset.k]=Number.isFinite(v)?v:null;saveLog();renderLog()});
   tb.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{log.splice(+b.dataset.del,1);saveLog();renderLog()});
   const stat=(arr)=>{if(!arr.length)return null;const m=arr.reduce((a,b)=>a+b,0)/arr.length;const sd=arr.length>1?Math.sqrt(arr.reduce((a,b)=>a+(b-m)**2,0)/(arr.length-1)):0;return{m,sd,n:arr.length}};
@@ -884,12 +902,22 @@ function renderLog(){
     (dv&&dv.n>=3?`<div class="kpi"><span>Suggested correction</span><strong>${fmt(-dv.m+ (num('vCorr')||0))} mph</strong><button id="bApply" style="margin-top:6px">Apply</button></div>`:'');
   const ap=$('bApply');if(ap)ap.onclick=()=>{$('vCorr').value=(-dv.m+(num('vCorr')||0)).toFixed(1);compute();renderLog();toast('Correction applied to new pitches')};
 }
-function savePitch(){log.push({...st.result,who:$('pitcher').value.trim(),clip:st.clip||'',at:new Date().toLocaleString(),tv:null,te:null,corr:num('vCorr')||0,setup:$('setup').value,dist:DISTv()});saveLog();renderLog()}
+const PTYPES=['','FB','2S','CT','SL','SW','CB','CH','SPL','KN','Throw'];
+// Session summary: per pitcher and pitch type, count, top and average velocity, average break and extension.
+function renderSummary(){
+  const g=new Map();
+  for(const p of log){const key=(p.who||'Unnamed')+'\u0000'+(p.type||'');if(!g.has(key))g.set(key,[]);g.get(key).push(p)}
+  const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
+  const rows=[...g].map(([k,ps])=>{const[who,type]=k.split('\u0000');const v=ps.map(p=>p.v);
+    return`<tr><td>${esc(who)}</td><td>${esc(type)||'–'}</td><td>${ps.length}</td><td>${fmt(Math.max(...v))}</td><td>${fmt(avg(v))}</td><td>${fmt(avg(ps.filter(p=>p.ivb!=null).map(p=>p.ivb)))}</td><td>${fmt(avg(ps.filter(p=>p.ext!=null).map(p=>p.ext)),2)}</td></tr>`});
+  $('summary').innerHTML=rows.length?`<h3>Session summary</h3><div class="scroll"><table class="stack"><thead><tr><th>Pitcher</th><th>Type</th><th>Pitches</th><th>Top velo</th><th>Avg velo</th><th>Avg IVB</th><th>Avg ext</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`:'';
+}
+function savePitch(){log.push({...st.result,type:$('ptype').value,who:$('pitcher').value.trim(),clip:st.clip||'',at:new Date().toLocaleString(),tv:null,te:null,corr:num('vCorr')||0,setup:$('setup').value,dist:DISTv()});saveLog();renderLog()}
 $('bSave').onclick=()=>{if(!st.result)return;savePitch();toast('Saved pitch '+log.length)};
 $('bCopy').onclick=async()=>{
-  const head='pitch,pitcher,clip,saved,velo_mph,perceived_mph,extension_ft,release_height_ft,plate_velo_mph,time_to_plate_ms,points,radar_velo,radar_ext,correction_mph,setup,distance_ft';
+  const head='pitch,pitcher,clip,saved,velo_mph,perceived_mph,extension_ft,release_height_ft,plate_velo_mph,time_to_plate_ms,points,radar_velo,radar_ext,correction_mph,setup,distance_ft,ivb_in,vaa_deg,pitch_type';
   const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
-  const rows=log.map((p,i)=>[i+1,q(p.who),q(p.clip),q(p.at),fmt(p.v,2),fmt(p.perc,2),fmt(p.ext,2),fmt(p.h,2),fmt(p.vPlate,2),fmt(p.T*1000,0),p.n,p.tv??'',p.te??'',p.corr,p.setup||'bullpen',p.dist||60.5].join(','));
+  const rows=log.map((p,i)=>[i+1,q(p.who),q(p.clip),q(p.at),fmt(p.v,2),fmt(p.perc,2),fmt(p.ext,2),fmt(p.h,2),fmt(p.vPlate,2),fmt(p.T*1000,0),p.n,p.tv??'',p.te??'',p.corr,p.setup||'bullpen',p.dist||60.5,fmt(p.ivb,1),fmt(p.vaa,1),q(p.type||'')].join(','));
   try{await navigator.clipboard.writeText([head,...rows].join('\n'));toast('CSV copied. Paste it into a spreadsheet.')}catch(e){toast('Copy was blocked by the browser')}
 };
 let wipeArm=0;$('bWipe').onclick=()=>{if(Date.now()-wipeArm>3000){wipeArm=Date.now();toast('Tap Clear log again to confirm');return}log=[];saveLog();renderLog();toast('Log cleared')};
@@ -898,6 +926,6 @@ renderLog();hint();
 window.__pv={st,compute,fitTrack,seek,load};
 }
 </script>
-<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('#capFps,#fileFps,#avgExt,#dragPct,#vCorr,#moundIn,#pitcher').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('#capFps,#fileFps,#avgExt,#dragPct,#vCorr,#moundIn,#pitcher,#ptype,#setup,#dist').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
 </body>
 </html>
