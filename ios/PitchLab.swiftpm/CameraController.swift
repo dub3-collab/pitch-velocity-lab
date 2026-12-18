@@ -199,6 +199,7 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
                              uvStride: CVPixelBufferGetBytesPerRowOfPlane(pb, 1),
                              width: w, height: h)
         detector?.process(view, time: t)
+        feedMarks(view, time: t)
 
         frameCount += 1
         let now = CACurrentMediaTime()
@@ -211,6 +212,37 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
     }
 
     private var lastSize: CGSize = .zero
+
+    // MARK: find the rubber and plate
+
+    private var markFinder: MarkFinder?
+    private var markNext = 0.0
+    private var markDone: ((Pt, Pt)?) -> Void = { _ in }
+
+    /// Looks at the scene for about two seconds and reports the rubber and plate, or nil.
+    func findRubberAndPlate(_ done: @escaping ((rubber: Pt, plate: Pt)?) -> Void) {
+        videoQueue.async {
+            self.markFinder = nil
+            self.markNext = 0
+            self.markDone = { r in DispatchQueue.main.async { done(r.map { (rubber: $0.0, plate: $0.1) }) } }
+            self.markWanted = true
+        }
+    }
+
+    private var markWanted = false
+
+    private func feedMarks(_ v: FrameView, time: Double) {
+        guard markWanted, time >= markNext else { return }
+        if markFinder == nil { markFinder = MarkFinder(width: v.width, height: v.height) }
+        markFinder!.add(v)
+        markNext = time + 0.25
+        if markFinder!.count >= 8 {
+            let r = markFinder!.find()
+            markWanted = false
+            markFinder = nil
+            markDone(r.map { ($0.rubber, $0.plate) })
+        }
+    }
 }
 
 /// Camera preview. The app runs in landscape (home button / bottom edge on the right), which matches the

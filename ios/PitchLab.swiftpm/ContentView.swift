@@ -28,6 +28,7 @@ struct ContentView: View {
     @State private var showLog = false
     @State private var showSettings = false
     @State private var flash = false
+    @State private var finding = false
 
     private let gold = Color(red: 0.79, green: 0.64, blue: 0.36)
 
@@ -52,6 +53,20 @@ struct ContentView: View {
             if let c = store.calibration, (Int(size.width) != c.width || Int(size.height) != c.height) {
                 store.calibration = nil
                 camera.setCalibration(nil)
+            }
+            if store.calibration == nil { autoFindIfWanted() }
+        }
+        .onChange(of: store.setup) { _, _ in
+            store.calibration = nil
+            camera.setCalibration(nil)
+            last = nil; lastTrack = []; lastCatch = nil
+            autoFindIfWanted()
+        }
+        .onChange(of: store.distance) { _, d in
+            if var c = store.calibration, !c.bullpen {
+                c.distance = d
+                store.calibration = c
+                camera.setCalibration(c)
             }
         }
         .onChange(of: store.settings.dragPct) { _, v in camera.setDrag(v) }
@@ -102,10 +117,11 @@ struct ContentView: View {
 
     private var statusText: String {
         if !camera.authorized { return "Camera access is off. Turn it on in Settings, PitchLab." }
-        if calibStep == 1 { return "Drag to the front edge of the rubber" }
-        if calibStep == 2 { return "Drag to the back point of home plate" }
-        if store.calibration == nil { return "Tap Calibrate to set the rubber and plate" }
-        return "Watching for a pitch"
+        if finding { return "Looking for the rubber and plate…" }
+        if calibStep == 1 { return store.isBullpen ? "Drag to the front edge of the rubber" : "Drag to where the thrower plants their front foot" }
+        if calibStep == 2 { return store.isBullpen ? "Drag to the back point of home plate" : "Drag to the target: partner's feet, net or wall" }
+        if store.calibration == nil { return store.isBullpen ? "Tap Find or Tap to set the rubber and plate" : "Tap Set up to mark the thrower and the target" }
+        return store.isBullpen ? "Watching for a pitch" : String(format: "Watching for a throw · %.0f ft", store.distance)
     }
 
     private var calibHint: some View {
@@ -131,7 +147,8 @@ struct ContentView: View {
                     tempRubber = p
                     calibStep = 2
                 } else if calibStep == 2, let r = tempRubber {
-                    let c = Calibration(rubber: r, plate: p, width: Int(camera.bufferSize.width), height: Int(camera.bufferSize.height))
+                    let c = Calibration(rubber: r, plate: p, width: Int(camera.bufferSize.width), height: Int(camera.bufferSize.height),
+                                        distance: store.isBullpen ? PITCH_DISTANCE : store.distance, bullpen: store.isBullpen)
                     if c.isValid {
                         store.calibration = c
                         camera.setCalibration(c)
@@ -197,11 +214,26 @@ struct ContentView: View {
                 }
             }
             Spacer(minLength: 0)
-            TextField("Pitcher", text: $store.pitcher)
+            Picker("Setup", selection: $store.setup) {
+                Text("Bullpen").tag("bullpen")
+                Text("Catch").tag("catch")
+                Text("Net/wall").tag("net")
+            }
+            .pickerStyle(.segmented)
+            if !store.isBullpen {
+                Stepper(String(format: "Distance %.0f ft", store.distance), value: $store.distance, in: 15...200, step: 5)
+                    .font(.system(size: 15))
+            }
+            TextField(store.isBullpen ? "Pitcher" : "Thrower", text: $store.pitcher)
                 .textFieldStyle(.roundedBorder)
             HStack {
-                Button { calibStep = 1; dragPoint = nil } label: { Label("Calibrate", systemImage: "scope") }
-                    .buttonStyle(.borderedProminent).tint(gold).foregroundStyle(.black)
+                if store.isBullpen {
+                    Button { findMarks() } label: { Label("Find", systemImage: "wand.and.stars") }
+                        .buttonStyle(.borderedProminent).tint(gold).foregroundStyle(.black)
+                        .disabled(finding)
+                }
+                Button { calibStep = 1; dragPoint = nil } label: { Label(store.isBullpen ? "Tap" : "Set up", systemImage: "scope") }
+                    .buttonStyle(.bordered)
                 Button { showLog = true } label: { Label("Log \(store.log.count)", systemImage: "list.bullet") }
                     .buttonStyle(.bordered)
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
@@ -221,11 +253,15 @@ struct ContentView: View {
                 Text("mph").font(.system(size: 18, weight: .semibold)).foregroundStyle(gold)
             }
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                row("Perceived", m.perceived.map { String(format: "%.1f mph", $0) } ?? "needs 120+ fps")
-                row("Extension", m.extensionFt.map { String(format: "%.2f ft", $0) } ?? "needs 120+ fps")
+                if m.bullpen {
+                    row("Perceived", m.perceived.map { String(format: "%.1f mph", $0) } ?? "needs 120+ fps")
+                    row("Extension", m.extensionFt.map { String(format: "%.2f ft", $0) } ?? "needs 120+ fps")
+                } else {
+                    row("Thrown", m.throwDistance.map { String(format: "%.0f ft", $0) } ?? "–")
+                }
                 row("Release height", m.releaseHeightFt.map { feetInches($0) } ?? "–")
-                row("At the plate", String(format: "%.1f mph", m.plateVelo))
-                row("Time to plate", String(format: "%.0f ms", m.timeToPlate * 1000))
+                row(m.bullpen ? "At the plate" : "At the target", String(format: "%.1f mph", m.plateVelo))
+                row(m.bullpen ? "Time to plate" : "Flight time", String(format: "%.0f ms", (m.bullpen ? m.timeToPlate : (m.flightTime ?? m.timeToPlate)) * 1000))
                 row("Catch", m.gloveSeen ? (m.flightTime.map { String(format: "glove at %.0f ms", $0 * 1000) } ?? "seen") : "ball lost")
             }
             .font(.system(size: 15))
@@ -239,6 +275,30 @@ struct ContentView: View {
         GridRow {
             Text(k).foregroundStyle(.secondary)
             Text(v).fontWeight(.semibold).monospacedDigit()
+        }
+    }
+
+    // MARK: finding the rubber and plate
+
+    private func autoFindIfWanted() {
+        if store.isBullpen && store.autoFind && store.calibration == nil && camera.bufferSize.width > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { findMarks() }
+        }
+    }
+
+    private func findMarks() {
+        guard !finding else { return }
+        finding = true
+        camera.findRubberAndPlate { r in
+            finding = false
+            guard let r = r else {
+                if store.calibration == nil { calibStep = 1 }   // fall back to dragging the points by hand
+                return
+            }
+            let c = Calibration(rubber: r.rubber, plate: r.plate, width: Int(camera.bufferSize.width),
+                                height: Int(camera.bufferSize.height))
+            store.calibration = c
+            camera.setCalibration(c)
         }
     }
 

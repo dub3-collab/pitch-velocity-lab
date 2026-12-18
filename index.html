@@ -97,6 +97,7 @@ ul.tips li{margin:4px 0}
       <button data-mode="rubber" class="mode" disabled>Tap rubber</button>
       <button data-mode="plate" class="mode" disabled>Tap plate</button>
       <button data-mode="ball" class="mode" disabled>Tap ball</button>
+      <button id="bFindCal" disabled>Find rubber and plate</button>
       <button id="bAuto" class="pri" disabled>Find pitch automatically</button>
       <button id="bTrack" disabled>Track from here</button>
       <button id="bLive">Live camera</button>
@@ -105,6 +106,7 @@ ul.tips li{margin:4px 0}
       <label class="btn" style="line-height:44px">Record pitch<input type="file" id="rec2" accept="video/*" capture="environment" hidden></label>
       <label class="btn" style="line-height:44px">Choose clips<input type="file" id="file2" accept="video/*" multiple hidden></label>
     </div>
+    <div class="bar"><label class="chk"><input type="checkbox" id="autoCal" checked> Find the rubber and plate automatically</label></div>
     <div class="bar"><label class="chk"><input type="checkbox" id="autoRun" checked> Find and save each pitch automatically when a clip loads</label></div>
     <div class="bar" id="queue" hidden><span id="qTxt" class="note"></span><button id="bNext">Next clip</button><button id="bQStop">Stop queue</button></div>
     <div class="bar" id="liveBar" hidden><strong id="liveTxt">Live</strong><button id="bLiveStop">Stop live</button></div>
@@ -132,6 +134,13 @@ ul.tips li{margin:4px 0}
       <li id="s4"><b class="n">4</b><div><strong>Find pitch automatically</strong><p>The app scans the clip, follows the white ball out of the pitcher's hand to the catcher's glove, and picks the release and catch frames. Scrub to just before the windup first to make the scan faster.</p></div></li>
       <li id="s5"><b class="n">5</b><div><strong>Check it, fix it if needed</strong><p>Jump to release and catch to check them. If a point is wrong, step to that frame and tap the ball. If the scan misses, tap the ball at release and use Track from here.</p></div></li>
     </ol>
+    <h3>Throwing setup</h3>
+    <div class="grid2">
+      <label>Setup<select id="setup"><option value="bullpen">Bullpen, 60 ft 6 in</option><option value="catch">Catch play, flat ground</option><option value="net">Net, 9-pocket or wall</option></select></label>
+      <label>Distance (ft)<input type="number" id="dist" value="60.5" min="10" max="200" step="0.5"></label>
+    </div>
+    <div class="bar" id="distPresets"><button data-d="30">30 ft</button><button data-d="45">45 ft</button><button data-d="60">60 ft</button><button data-d="90">90 ft</button><button data-d="120">120 ft</button></div>
+    <p class="note" id="setupNote"></p>
     <h3>Frame rates</h3>
     <div class="grid2">
       <label>Capture fps<input type="number" id="capFps" value="240" min="30" max="2000" step="1"></label>
@@ -188,9 +197,14 @@ ul.tips li{margin:4px 0}
 {
 const $=id=>document.getElementById(id);
 const vid=$('vid'),cv=$('cv'),cx=cv.getContext('2d'),lp=$('loupe'),lx=lp.getContext('2d');
-const FT_PER_MPH=1.4666667, DIST=60.5, PLATE_FRONT=60.5-17/12;
+const FT_PER_MPH=1.4666667, PLATE_FRONT=60.5-17/12;
+// Throwing setup: a bullpen uses the rubber and plate (60 ft 6 in). Catch play and nets use two tapped points
+// (thrower and target) and the distance typed in. Extension and perceived velocity only mean something off a mound.
+const isPen=()=>document.getElementById('setup').value==='bullpen';
+const DISTv=()=>isPen()?60.5:Math.max(10,parseFloat(document.getElementById('dist').value)||60);
+const TARGET=()=>isPen()?PLATE_FRONT:DISTv();
 const CALKEY='pitchvelo-cal-v1',LV={on:false,ring:[],sc:null,t0:null,fps:30,hold:0,lastF:-1,stream:null};
-const calKey=()=>CALKEY+(LV.on?'-live':'');
+const calKey=()=>CALKEY+(isPen()?'':'-'+document.getElementById('setup').value)+(LV.on?'-live':'');
 const saveCal=()=>{try{if(st.rubber&&st.plate)localStorage.setItem(calKey(),JSON.stringify({w:vid.videoWidth,h:vid.videoHeight,rubber:st.rubber,plate:st.plate}))}catch(e){}};
 const st={rubber:null,plate:null,balls:[],mode:null,frame:0,nFrames:0,url:null,playing:false};
 const num=id=>parseFloat($(id).value);
@@ -216,7 +230,8 @@ function load(f,recorded){
     else if(sloCap!=null){$('capFps').value=sloCap;sloCap=null}
     setFrameCount();
     let cal=null;try{cal=JSON.parse(localStorage.getItem(calKey())||'null')}catch(e){}
-    if(cal&&cal.w===vid.videoWidth&&cal.h===vid.videoHeight){st.rubber=cal.rubber;st.plate=cal.plate;toast('Reused the rubber and plate from your last clip. Re-tap them if the camera moved.')}
+    const found=$('autoCal').checked&&isPen()?await autoCalibrate(true):false;
+    if(!found&&cal&&cal.w===vid.videoWidth&&cal.h===vid.videoHeight){st.rubber=cal.rubber;st.plate=cal.plate;toast('Reused the rubber and plate from your last clip. Re-tap them if the camera moved.')}
     await seek(0);setMode(st.rubber&&st.plate?'ball':'rubber');compute();qShow();
     if(recorded&&fileFps()<100)toast('Recorded at '+fileFps()+' fps. Velocity will be rougher than with 240 fps slo-mo.');
     if($('autoRun').checked&&axis())setTimeout(()=>analyze(true),50);
@@ -283,7 +298,7 @@ function axis(){
   const dx=st.plate.x-st.rubber.x,dy=st.plate.y-st.rubber.y,D=Math.hypot(dx,dy);
   if(D<10)return null;
   const u={x:dx/D,y:dy/D};let n={x:-u.y,y:u.x};if(n.y>0)n={x:-n.x,y:-n.y};
-  return{u,n,ppf:D/DIST};
+  return{u,n,ppf:D/DISTv()};
 }
 function toField(p){const a=axis();if(!a)return null;const rx=p.x-st.rubber.x,ry=p.y-st.rubber.y;
   return{s:(rx*a.u.x+ry*a.u.y)/a.ppf,h:(rx*a.n.x+ry*a.n.y)/a.ppf}}
@@ -302,8 +317,8 @@ function draw(){
     for(let s=10;s<60;s+=10){const p=toPx(s,0),q=toPx(s,1.2);cx.beginPath();cx.moveTo(p.x,p.y);cx.lineTo(q.x,q.y);cx.stroke();cx.fillText(s+"'",q.x-r*2,q.y-r)}
   }
   const dot=(p,c,l)=>{cx.fillStyle=c;cx.strokeStyle='#000';cx.beginPath();cx.arc(p.x,p.y,r,0,7);cx.fill();cx.stroke();if(l){cx.fillStyle=c;cx.fillText(l,p.x+r*1.6,p.y-r*1.4)}};
-  if(st.rubber)dot(st.rubber,'#c9a45c','Rubber');
-  if(st.plate)dot(st.plate,'#c9a45c','Plate');
+  if(st.rubber)dot(st.rubber,'#c9a45c',isPen()?'Rubber':'Thrower');
+  if(st.plate)dot(st.plate,'#c9a45c',isPen()?'Plate':'Target');
   const fit=st.fit;
   const fl=flight();
   if(fit&&a){cx.strokeStyle='#ff5a36aa';cx.setLineDash([lw*3,lw*3]);cx.beginPath();
@@ -358,8 +373,8 @@ $('bClear').onclick=()=>{st.balls=[];st.catch=null;st.relT=0;compute();draw();hi
 function hint(){
   const h=$('hint');let m='';
   if(!vid.videoWidth)m='Load a clip to start.';
-  else if(!st.rubber||st.mode==='rubber')m='Tap the front edge of the pitching rubber. Hold to see a magnifier, release to place.';
-  else if(!st.plate||st.mode==='plate')m='Tap the back point of home plate.';
+  else if(!st.rubber||st.mode==='rubber')m=isPen()?'Tap the front edge of the pitching rubber. Hold to see a magnifier, release to place.':'Tap the ground where the thrower plants their front foot. Hold to see a magnifier.';
+  else if(!st.plate||st.mode==='plate')m=isPen()?'Tap the back point of home plate.':'Tap the ground under the target: the partner\'s feet, the net or the wall. Then check the distance under Throwing setup.';
   else if(!st.balls.length)m='Step to the release frame (ball just out of the hand) and tap the ball.';
   else if(st.balls.length<3)m='Run auto-track, or step ahead 15 to 20 frames at a time and tap the ball each time.';
   else m='Check the red circles sit on the ball. Step to any wrong frame and tap to fix it.';
@@ -406,16 +421,16 @@ function compute(){
   if(!f){['rV','rP','rE','rH','rPl','rC'].forEach(i=>set(i,'–'));set('rVs','Mark the ball on 2 or more frames.');set('rT','time to plate –');$('quality').textContent='';$('bSave').disabled=true;st.result=null;return}
   const k=kDrag(),corr=num('vCorr')||0,avg=num('avgExt')||6,mound=(num('moundIn')||0)/12;
   const v0=f.v0/FT_PER_MPH+corr, v0f=v0*FT_PER_MPH;
-  const dA=PLATE_FRONT-f.ext, T=(Math.exp(k*dA)-1)/(k*v0f);
+  const dA=TARGET()-f.ext, T=(Math.exp(k*dA)-1)/(k*v0f);
   const vPlate=v0*Math.exp(-k*dA);
-  const perceived=v0*(Math.exp(k*(PLATE_FRONT-avg))-1)/(Math.exp(k*dA)-1);
+  const perceived=v0*(Math.exp(k*(TARGET()-avg))-1)/(Math.exp(k*dA)-1);
   const relH=f.h+mound;
   set('rV',fmt(v0)+' mph');set('rVs',`from ${f.n} ball positions over ${fmt(f.span)} ft`);
   set('rP',fmt(perceived)+' mph');set('rPs',`vs ${fmt(avg)} ft average extension (${perceived>=v0?'+':''}${fmt(perceived-v0)})`);
   set('rE',fmt(f.ext,2)+' ft');set('rEs','rubber to release');set('rH',ftin(relH));set('rPl',fmt(vPlate)+' mph');set('rT',`time to plate ${fmt(T*1000,0)} ms`);
   // quality: velocity uncertainty from timing quantization and position scatter
   const q=$('quality');const warn=[];
-  if(f.ext<3||f.ext>9)warn.push('Extension looks off. Check the rubber and plate taps and the release frame.');
+  if(isPen()&&(f.ext<3||f.ext>9))warn.push('Extension looks off. Check the rubber and plate taps and the release frame.');
   if(f.span<20)warn.push('Track covers under 20 ft. Mark the ball closer to the plate for a steadier number.');
   if(v0<40||v0>110)warn.push('Velocity is out of the usual range. Check the frame rates.');
   const unc=f.rms!=null?(f.rms/Math.max(f.span,1))*v0*2.5+0.3:null;
@@ -423,12 +438,14 @@ function compute(){
   s.textContent=(unc!=null?`Fit scatter ${fmt(f.rms*12,1)} in, rough uncertainty ±${fmt(unc)} mph. `:'Mark a third point to check the fit. ')+warn.join(' ');
   if(warn.length)s.className='warn';q.append(s);
   if(st.catch){const fl=flight(),tc=(st.catch.f-fl[0].f)/capFps()-(st.relT||0),sc=toField(st.catch).s;
-    set('rC',`Caught ${fmt(tc*1000,0)} ms after release`);
-    set('rCs',`Release at frame ${fmt(fl[0].f+(st.relT||0)*capFps())}. ${st.catch.glove?'Ball reached the glove':'Ball was last seen'} at frame ${st.catch.f}, ${fmt(sc)} ft from the rubber. Glove-timed release velocity ${fmt((Math.exp(k*(sc-f.ext))-1)/(k*tc)/FT_PER_MPH+corr)} mph.`)}
+    const thrown=sc-f.ext+(isPen()?0:0);
+    set('rC',st.catch.glove?(isPen()?`Caught ${fmt(tc*1000,0)} ms after release`:`Thrown ${fmt(thrown,0)} ft, caught after ${fmt(tc*1000,0)} ms`):`Ball lost ${fmt(tc*1000,0)} ms after release`);
+    set('rCs',`Release at frame ${fmt(fl[0].f+(st.relT||0)*capFps())}. ${st.catch.glove?'Ball reached the glove':'Ball was last seen'} at frame ${st.catch.f}, ${fmt(sc)} ft from the ${isPen()?'rubber':'thrower'}. Glove-timed release velocity ${fmt((Math.exp(k*(sc-f.ext))-1)/(k*tc)/FT_PER_MPH+corr)} mph.`)}
   else{set('rC',`Release at frame ${flight()[0].f}`);set('rCs','No catch detected. Run Find pitch automatically to detect the glove.')}
   $('bSave').disabled=false;
   st.result={v:v0,perc:perceived,ext:f.ext,h:relH,vPlate,T,n:f.n,rms:f.rms};
   // At normal-video frame rates the ball moves 2 to 4 ft between frames, too far to place the release point.
+  if(!isPen()){set('rE','–');set('rEs','bullpen only');set('rP','–');set('rPs','bullpen only');set('rH',ftin(f.h));st.result.h=f.h;Object.assign(st.result,{ext:null,perc:null})}
   if(capFps()<100){set('rE','–');set('rEs','needs 120+ fps slo-mo');set('rP','–');set('rPs','needs 120+ fps slo-mo');set('rH','–');
     Object.assign(st.result,{ext:null,perc:null,h:null});}
 }
@@ -438,7 +455,7 @@ function compute(){
 const BALL_FT=0.242,off=document.createElement('canvas'),ox=off.getContext('2d',{willReadFrequently:true});
 const fcache=new Map();let crop=null,stopReq=false;
 function setCrop(maxW=1600){
-  const P=[[-4,-1.5],[-4,10.5],[68,-1.5],[68,10.5]].map(([s,h])=>toPx(s,h));
+  const P=[[-4,-1.5],[-4,10.5],[DISTv()+7.5,-1.5],[DISTv()+7.5,10.5]].map(([s,h])=>toPx(s,h));
   const x0=Math.max(0,Math.floor(Math.min(...P.map(p=>p.x)))),x1=Math.min(vid.videoWidth,Math.ceil(Math.max(...P.map(p=>p.x))));
   const y0=Math.max(0,Math.floor(Math.min(...P.map(p=>p.y)))),y1=Math.min(vid.videoHeight,Math.ceil(Math.max(...P.map(p=>p.y))));
   const sc=Math.min(1,maxW/(x1-x0)),W=Math.max(8,Math.round((x1-x0)*sc)),H=Math.max(8,Math.round((y1-y0)*sc));
@@ -517,20 +534,21 @@ $('bStop').onclick=()=>stopReq=true;
 // Scan forward, linking ball-sized moving blobs into tracks that head for the plate at 45 to 115 mph.
 // Links ball-sized moving blobs, frame by frame, into tracks that head for the plate at 45 to 115 mph.
 function makeScanner(C){
-  const vmin=45*FT_PER_MPH/C,vmax=115*FT_PER_MPH/C,minPts=C>=200?8:C>=100?6:4;
+  const vmin=(isPen()?45:30)*FT_PER_MPH/C,vmax=115*FT_PER_MPH/C,minPts=C>=200?8:C>=100?6:4;
   let chains=[],seeds=[];const S={best:null,stopAt:Infinity,bigs:new Map()};
-  const good=ch=>ch.pts.length>=minPts&&ch.pts[ch.pts.length-1].s-ch.pts[0].s>=12;
+  const good=ch=>ch.pts.length>=minPts&&ch.pts[ch.pts.length-1].s-ch.pts[0].s>=Math.min(12,0.4*DISTv());
   S.step=(f,cands,big)=>{
     S.bigs.set(f,big.filter(b=>b.s>40));if(S.bigs.size>400)S.bigs.delete(S.bigs.keys().next().value);
     const used=new Set();
     for(const ch of chains.sort((a,b)=>b.pts.length-a.pts.length)){
       if(ch.done)continue;
-      const L=ch.pts[ch.pts.length-1],gap=f-L.f,ps=L.s+ch.vs*gap,ph=L.h+ch.vh*gap,tol=0.3+0.2*gap;
+      // a long track can coast through a few frames where the ball is hidden (white background, glare)
+      const L=ch.pts[ch.pts.length-1],gap=f-L.f,ps=L.s+ch.vs*gap,ph=L.h+ch.vh*gap,long=ch.pts.length>=8,tol=0.3+(long?0.04:0.2)*gap;
       let bc=null,bd=tol;
       for(const c of cands){if(used.has(c))continue;const d=Math.hypot(c.s-ps,(c.h-ph)*1.3);if(d<bd){bd=d;bc=c}}
       if(bc&&((bc.s-L.s)/gap<vmin*0.8||(bc.s-L.s)/gap>vmax*1.1))bc=null;   // must still move like a pitch
       if(bc){used.add(bc);const vs=(bc.s-L.s)/gap,vh=(bc.h-L.h)/gap;const sm=ch.pts.length>3;ch.vs=sm?ch.vs*0.7+vs*0.3:vs;ch.vh=sm?ch.vh*0.7+vh*0.3:vh;ch.pts.push(bc)}
-      else if(gap>=3||(ch.pts.length<4&&gap>=2))ch.done=true;
+      else if(gap>=(long?Math.max(3,Math.round(0.08*C)):3)||(ch.pts.length<4&&gap>=2))ch.done=true;
     }
     for(const sd of seeds){const gap=f-sd.f;
       for(const c of cands){if(used.has(c))continue;const ds=c.s-sd.s,dh=c.h-sd.h;
@@ -541,7 +559,22 @@ function makeScanner(C){
     for(const ch of chains)if(good(ch)&&(!S.best||ch.pts.length>S.best.pts.length))S.best=ch;
     if(S.best&&S.best.done&&S.stopAt===Infinity)S.stopAt=f+6;
   };
-  S.result=()=>S.best?{pts:cleanTrack(S.best.pts),bigs:S.bigs}:null;
+  // Join pieces of the same throw split by frames where the ball was hidden (white background, glare, a body).
+  S.merged=()=>{
+    if(!S.best)return null;
+    let pts=[...S.best.pts];const k=kDrag();let changed=true;
+    while(changed){changed=false;
+      const t0=pts[0].f,F=fitPts(pts.map(p=>({t:(p.f-t0)/C,s:p.s})),k),hs=pts.map(p=>({t:(p.f-t0)/C,h:p.h}));
+      for(const ch of chains){if(!good(ch)||ch.pts===S.best.pts)continue;
+        const a=ch.pts[0],z=ch.pts[ch.pts.length-1],L=pts[pts.length-1],P0=pts[0];
+        const fits=q=>{const t=(q.f-t0)/C;return Math.abs(F.off+flightX(F.v,t,k)-q.s)<0.6&&Math.abs(polyAt(hs,t)-q.h)<0.8};
+        if(a.f>L.f&&a.f-L.f<=Math.round(0.15*C)&&fits(a)){pts=pts.concat(ch.pts);ch.pts=[];changed=true;break}
+        if(z.f<P0.f&&P0.f-z.f<=Math.round(0.15*C)&&fits(z)){pts=ch.pts.concat(pts);ch.pts=[];changed=true;break}
+      }
+    }
+    return pts;
+  };
+  S.result=()=>S.best?{pts:cleanTrack(S.merged()),bigs:S.bigs}:null;
   return S;
 }
 async function scanForPitch(from){
@@ -563,7 +596,7 @@ function cleanTrack(pts){
     const med=[...res].sort((a,b)=>a-b)[res.length>>1],lim=Math.max(0.12,4*med);
     const Q=P.filter((p,i)=>res[i]<lim);if(Q.length===P.length)break;P=Q;
   }
-  let runs=[],cur=[];for(const p of P){if(cur.length&&p.f-cur[cur.length-1].f>3){runs.push(cur);cur=[]}cur.push(p)}runs.push(cur);
+  let runs=[],cur=[];for(const p of P){if(cur.length&&p.f-cur[cur.length-1].f>Math.max(3,Math.round(0.1*C))){runs.push(cur);cur=[]}cur.push(p)}runs.push(cur);
   return runs.sort((a,b)=>b.length-a.length)[0];
 }
 
@@ -618,7 +651,7 @@ function findCatch(pts,bigs){
   const ps=L.s+vs,ph=L.h+vh,pp=toPx(ps,ph);
   let glove=false;
   for(let f=L.f+1;f<=L.f+6;f++)for(const b of bigs.get(f)||[])if(Math.hypot(b.s-ps,b.h-ph)<2.5)glove=true;
-  return{f:L.f+1,x:pp.x,y:pp.y,glove:glove||L.s>56};
+  return{f:L.f+1,x:pp.x,y:pp.y,glove:glove||L.s>TARGET()-4.5};
 }
 
 $('bAuto').onclick=()=>analyze($('autoRun').checked);
@@ -664,16 +697,103 @@ $('bTrack').onclick=async()=>{
       if(b){const nvs=(b.s-last.s)/gap,nvh=(b.h-last.h)/gap;vs=added>1?vs*0.7+nvs*0.3:nvs;vh=added>1?vh*0.7+nvh*0.3:nvh;
         last=b;st.balls=st.balls.filter(q=>q.f!==f);st.balls.push({f,x:b.x,y:b.y,k:'flight'});added++;miss=0;
         st.balls.sort((p,q)=>p.f-q.f);compute();draw();
-        if(b.s>PLATE_FRONT+1)break;
+        if(b.s>TARGET()+1)break;
       }else if(++miss>3)break;
     }
-    if(added)st.catch={f:last.f+1,...toPx(last.s+vs,last.h+vh),glove:last.s>56};
+    if(added)st.catch={f:last.f+1,...toPx(last.s+vs,last.h+vh),glove:last.s>TARGET()-4.5};
     compute();draw();
     toast(added?`Tracked ${added} frames. Check them by stepping through.`:'Could not find the ball. Tap it on a few frames instead.');
   }finally{btn.disabled=false;btn.textContent='Track from here';hint()}
 };
 
 
+
+/* ---------- find the rubber and plate ---------- */
+// Both are white slivers at ground level when filmed from the side: the rubber is 6 in deep, the plate 17 in,
+// 60 ft 6 in apart. The app takes the median of several frames (so moving players vanish), finds white,
+// flat, wide-not-tall shapes, and picks the pair whose sizes and spacing best match a real mound and plate.
+async function sampleFrames(n){
+  const sc=Math.min(1,960/vid.videoWidth),W=Math.round(vid.videoWidth*sc),H=Math.round(vid.videoHeight*sc);
+  const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d',{willReadFrequently:true});
+  const out=[];
+  for(let i=0;i<n;i++){
+    if(LV.on)await new Promise(r=>setTimeout(r,250));
+    else await seek(Math.round((st.nFrames-1)*(i+0.5)/n));
+    x.drawImage(vid,0,0,W,H);out.push(x.getImageData(0,0,W,H).data);
+  }
+  return{frames:out,W,H,sc};
+}
+function findMarks({frames,W,H,sc}){
+  const n=frames.length,N=W*H,med=new Uint8Array(N*3),tmp=new Array(n);
+  for(let i=0;i<N;i++)for(let ch=0;ch<3;ch++){for(let k=0;k<n;k++)tmp[k]=frames[k][i*4+ch];tmp.sort((a,b)=>a-b);med[i*3+ch]=tmp[n>>1]}
+  // brightness threshold from the scene itself
+  const lum=new Uint8Array(N);for(let i=0;i<N;i++)lum[i]=(med[i*3]*77+med[i*3+1]*150+med[i*3+2]*29)>>8;
+  const hist=new Uint32Array(256);for(const v of lum)hist[v]++;
+  let acc=0,p995=255;for(let v=255;v>=0;v--){acc+=hist[v];if(acc>N*0.005){p995=v;break}}
+  const th=Math.max(150,p995*0.8);
+  const white=i=>{const r=med[i*3],g=med[i*3+1],b=med[i*3+2];return lum[i]>=th&&Math.max(r,g,b)-Math.min(r,g,b)<45};
+  const seen=new Uint8Array(N),blobs=[];
+  for(let i=0;i<N;i++){if(seen[i]||!white(i))continue;
+    const q=[i];seen[i]=1;let x0=1e9,x1=-1,y0=1e9,y1=-1,n2=0,sy=0;
+    while(q.length){const j=q.pop(),x=j%W,y=(j/W)|0;n2++;sy+=y;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      for(const k of[j-1,j+1,j-W,j+W]){if(k<0||k>=N||seen[k]||Math.abs(k%W-x)>1||!white(k))continue;seen[k]=1;q.push(k)}}
+    const w=x1-x0+1,h=y1-y0+1;
+    if(n2>=2&&w>=2&&w>=1.8*h&&h<=Math.max(4,H*0.02)&&w<W*0.1&&y0>H*0.2)blobs.push({x0,x1,y:sy/n2,y1,w,h,n:n2});
+  }
+  let best=null;
+  for(const r of blobs)for(const p of blobs){if(r===p)continue;
+    const cxr=(r.x0+r.x1)/2,cxp=(p.x0+p.x1)/2,dx=cxp-cxr,dy=p.y-r.y,adx=Math.abs(dx);
+    if(adx<W*0.3||Math.abs(dy)>0.15*adx||p.w<r.w*1.2)continue;
+    const D=Math.hypot(dx,dy),er=Math.log(r.w/(0.0083*D)),ep=Math.log(p.w/(0.0235*D));
+    const score=er*er+ep*ep+((dy/adx)/0.05)**2*0.3;
+    if(!best||score<best.score)best={score,r,p,right:dx>0};
+  }
+  if(!best||best.score>2.5)return null;
+  const{r,p,right}=best,f=v=>v/sc;
+  return{rubber:{x:f(right?r.x1+1:r.x0),y:f(r.y1+1)},plate:{x:f(right?p.x1+1:p.x0),y:f(p.y1+1)},score:best.score};
+}
+async function autoCalibrate(quiet){
+  if(!vid.videoWidth)return false;
+  const btn=$('bFindCal');btn.disabled=true;
+  try{
+    progress(0.5,'Looking for the rubber and plate');
+    const m=findMarks(await sampleFrames(7));
+    if(!m){if(!quiet||!axis())toast("Couldn't find the rubber and plate. Tap them instead.");return false}
+    st.rubber=m.rubber;st.plate=m.plate;saveCal();crop=null;LV.sc=null;compute();draw();
+    if(!LV.on)await seek(0);
+    toast('Found the rubber and plate. Check the gold ticks; use Tap rubber or Tap plate to fix them.');
+    setMode('ball');return true;
+  }finally{progress(null);btn.disabled=false;hint()}
+}
+$('bFindCal').onclick=()=>autoCalibrate(false);
+
+/* ---------- throwing setup ---------- */
+const SETUPKEY='pitchvelo-setup-v1';
+function applySetup(){
+  const pen=isPen();
+  $('dist').disabled=pen;if(pen)$('dist').value=60.5;
+  $('distPresets').hidden=pen;
+  document.querySelector('[data-mode=rubber]').textContent=pen?'Tap rubber':'Tap thrower';
+  document.querySelector('[data-mode=plate]').textContent=pen?'Tap plate':'Tap target';
+  $('bFindCal').hidden=!pen;
+  $('setupNote').textContent=pen?'Uses the rubber and plate, which the app can find on its own. Gives velocity, extension, perceived velocity and release height.'
+    :'Tap where the thrower stands and where the target is, and set the distance between them once. That sets the scale: after that the app reads how far each throw went by itself, even if you back up, as long as the camera stays put. Gives release velocity, release height and throw distance.';
+  try{localStorage.setItem(SETUPKEY,JSON.stringify({setup:$('setup').value,dist:$('dist').value}))}catch(e){}
+}
+function setupChanged(){
+  applySetup();crop=null;LV.sc=null;
+  // each setup keeps its own calibration
+  st.rubber=st.plate=null;
+  let cal=null;try{cal=JSON.parse(localStorage.getItem(calKey())||'null')}catch(e){}
+  if(cal&&cal.w===vid.videoWidth&&cal.h===vid.videoHeight){st.rubber=cal.rubber;st.plate=cal.plate}
+  if(vid.videoWidth){setMode(axis()?'ball':'rubber');compute();draw()}
+  hint();
+}
+$('setup').onchange=setupChanged;
+$('dist').oninput=()=>{applySetup();crop=null;LV.sc=null;compute();if(vid.videoWidth)draw()};
+document.querySelectorAll('#distPresets button').forEach(b=>b.onclick=()=>{$('dist').value=b.dataset.d;$('dist').oninput()});
+try{const sv=JSON.parse(localStorage.getItem(SETUPKEY)||'null');if(sv){$('setup').value=sv.setup;$('dist').value=sv.dist}}catch(e){}
+applySetup();
 /* ---------- live camera ---------- */
 // Watches the camera, runs the same pitch detection on each frame as it arrives, and logs each pitch when it is caught.
 // Needs a page served over https outside Claude's viewer, which blocks the camera.
@@ -700,6 +820,7 @@ async function liveStart(){
   let cal=null;try{cal=JSON.parse(localStorage.getItem(calKey())||'null')}catch(e){}
   if(cal&&cal.w===vid.videoWidth&&cal.h===vid.videoHeight){st.rubber=cal.rubber;st.plate=cal.plate}
   setMode(axis()?'ball':'rubber');compute();
+  if($('autoCal').checked&&isPen())setTimeout(()=>autoCalibrate(true),800);
   $('bLive').textContent='Stop live';$('liveBar').hidden=false;liveStatus();
   if(LV.fps<100)toast(`Camera runs at ${Math.round(LV.fps)} fps here, so you'll get velocity only.`);
   vid.requestVideoFrameCallback(liveFrame);
@@ -763,12 +884,12 @@ function renderLog(){
     (dv&&dv.n>=3?`<div class="kpi"><span>Suggested correction</span><strong>${fmt(-dv.m+ (num('vCorr')||0))} mph</strong><button id="bApply" style="margin-top:6px">Apply</button></div>`:'');
   const ap=$('bApply');if(ap)ap.onclick=()=>{$('vCorr').value=(-dv.m+(num('vCorr')||0)).toFixed(1);compute();renderLog();toast('Correction applied to new pitches')};
 }
-function savePitch(){log.push({...st.result,who:$('pitcher').value.trim(),clip:st.clip||'',at:new Date().toLocaleString(),tv:null,te:null,corr:num('vCorr')||0});saveLog();renderLog()}
+function savePitch(){log.push({...st.result,who:$('pitcher').value.trim(),clip:st.clip||'',at:new Date().toLocaleString(),tv:null,te:null,corr:num('vCorr')||0,setup:$('setup').value,dist:DISTv()});saveLog();renderLog()}
 $('bSave').onclick=()=>{if(!st.result)return;savePitch();toast('Saved pitch '+log.length)};
 $('bCopy').onclick=async()=>{
-  const head='pitch,pitcher,clip,saved,velo_mph,perceived_mph,extension_ft,release_height_ft,plate_velo_mph,time_to_plate_ms,points,radar_velo,radar_ext,correction_mph';
+  const head='pitch,pitcher,clip,saved,velo_mph,perceived_mph,extension_ft,release_height_ft,plate_velo_mph,time_to_plate_ms,points,radar_velo,radar_ext,correction_mph,setup,distance_ft';
   const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
-  const rows=log.map((p,i)=>[i+1,q(p.who),q(p.clip),q(p.at),fmt(p.v,2),fmt(p.perc,2),fmt(p.ext,2),fmt(p.h,2),fmt(p.vPlate,2),fmt(p.T*1000,0),p.n,p.tv??'',p.te??'',p.corr].join(','));
+  const rows=log.map((p,i)=>[i+1,q(p.who),q(p.clip),q(p.at),fmt(p.v,2),fmt(p.perc,2),fmt(p.ext,2),fmt(p.h,2),fmt(p.vPlate,2),fmt(p.T*1000,0),p.n,p.tv??'',p.te??'',p.corr,p.setup||'bullpen',p.dist||60.5].join(','));
   try{await navigator.clipboard.writeText([head,...rows].join('\n'));toast('CSV copied. Paste it into a spreadsheet.')}catch(e){toast('Copy was blocked by the browser')}
 };
 let wipeArm=0;$('bWipe').onclick=()=>{if(Date.now()-wipeArm>3000){wipeArm=Date.now();toast('Tap Clear log again to confirm');return}log=[];saveLog();renderLog();toast('Log cleared')};

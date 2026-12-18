@@ -20,6 +20,14 @@ final class Store: ObservableObject {
     @Published var announce: Bool { didSet { UserDefaults.standard.set(announce, forKey: "announce") } }
     @Published var fastShutter: Bool { didSet { UserDefaults.standard.set(fastShutter, forKey: "fastShutter") } }
     @Published var log: [LoggedPitch] = [] { didSet { saveLog() } }
+    /// "bullpen", "catch" or "net"
+    @Published var setup: String { didSet { UserDefaults.standard.set(setup, forKey: "setup") } }
+    /// Throwing distance in feet for catch play and nets (bullpen is always 60 ft 6 in).
+    @Published var distance: Double { didSet { UserDefaults.standard.set(distance, forKey: "distance") } }
+    @Published var autoFind: Bool { didSet { UserDefaults.standard.set(autoFind, forKey: "autoFind") } }
+
+    var isBullpen: Bool { setup == "bullpen" }
+    var setupName: String { ["bullpen": "Bullpen", "catch": "Catch play", "net": "Net or wall"][setup] ?? "Bullpen" }
 
     init() {
         let d = UserDefaults.standard
@@ -28,6 +36,9 @@ final class Store: ObservableObject {
         pitcher = d.string(forKey: "pitcher") ?? ""
         announce = d.object(forKey: "announce") as? Bool ?? true
         fastShutter = d.object(forKey: "fastShutter") as? Bool ?? true
+        setup = d.string(forKey: "setup") ?? "bullpen"
+        distance = d.object(forKey: "distance") as? Double ?? 60
+        autoFind = d.object(forKey: "autoFind") as? Bool ?? true
         if let data = try? Data(contentsOf: Store.logURL),
            let l = try? JSONDecoder().decode([LoggedPitch].self, from: data) {
             log = l
@@ -78,12 +89,12 @@ final class Store: ObservableObject {
         let f = ISO8601DateFormatter()
         func n(_ v: Double?, _ d: Int = 2) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "" }
         func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
-        var rows = ["pitch,time,pitcher,velo_mph,perceived_mph,extension_ft,release_height_ft,plate_velo_mph,time_to_plate_ms,flight_time_ms,points,radar_velo,radar_ext,correction_mph"]
+        var rows = ["pitch,time,pitcher,velo_mph,perceived_mph,extension_ft,release_height_ft,plate_velo_mph,time_to_plate_ms,flight_time_ms,points,radar_velo,radar_ext,correction_mph,setup,throw_distance_ft"]
         for (i, p) in log.enumerated() {
             let m = p.metrics
             rows.append([String(i + 1), f.string(from: p.date), q(p.pitcher), n(m.velo), n(m.perceived), n(m.extensionFt),
                          n(m.releaseHeightFt), n(m.plateVelo), n(m.timeToPlate * 1000, 0), n(m.flightTime.map { $0 * 1000 }, 0),
-                         String(m.points), n(p.radarVelo, 1), n(p.radarExt), n(settings.correctionMph, 1)].joined(separator: ","))
+                         String(m.points), n(p.radarVelo, 1), n(p.radarExt), n(settings.correctionMph, 1), m.bullpen ? "bullpen" : "throw", n(m.throwDistance, 1)].joined(separator: ","))
         }
         return rows.joined(separator: "\n")
     }

@@ -130,6 +130,11 @@ struct SettingsView: View {
                         if store.calibration != nil { store.calibration = nil; camera.setCalibration(nil) }
                     }
                 }
+                Section("Setup") {
+                    Toggle("Find the rubber and plate automatically", isOn: $store.autoFind)
+                    Text("In Catch and Net/wall, mark the thrower and the target once and set the distance. The app then measures how far each throw went by itself, even after you back up, as long as the phone doesn't move.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Results") {
                     Toggle("Say the velocity out loud", isOn: $store.announce)
                     Stepper(String(format: "Average extension %.1f ft", store.settings.avgExtension),

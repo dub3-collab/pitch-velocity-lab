@@ -22,15 +22,36 @@ struct Pt: Codable, Equatable {
     var y: Double
 }
 
-/// Rubber and plate as tapped on screen, in camera-buffer pixels.
+/// Two points on the ground in camera-buffer pixels and the distance between them.
+/// Bullpen: front of the rubber and back point of the plate, 60 ft 6 in. Catch play or net: the thrower's
+/// front foot and the target, at a distance the user sets. Everything is scaled from this.
 struct Calibration: Codable, Equatable {
     var rubber: Pt
     var plate: Pt
     var width: Int
     var height: Int
+    var distance: Double = PITCH_DISTANCE
+    var bullpen: Bool = true
 
+    init(rubber: Pt, plate: Pt, width: Int, height: Int, distance: Double = PITCH_DISTANCE, bullpen: Bool = true) {
+        self.rubber = rubber; self.plate = plate; self.width = width; self.height = height
+        self.distance = distance; self.bullpen = bullpen
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rubber = try c.decode(Pt.self, forKey: .rubber)
+        plate = try c.decode(Pt.self, forKey: .plate)
+        width = try c.decode(Int.self, forKey: .width)
+        height = try c.decode(Int.self, forKey: .height)
+        distance = try c.decodeIfPresent(Double.self, forKey: .distance) ?? PITCH_DISTANCE
+        bullpen = try c.decodeIfPresent(Bool.self, forKey: .bullpen) ?? true
+    }
+
+    /// Where the ball is caught: front of the plate in a bullpen, else the target.
+    var target: Double { bullpen ? PLATE_FRONT : distance }
     var length: Double { hypot(plate.x - rubber.x, plate.y - rubber.y) }
-    var ppf: Double { length / PITCH_DISTANCE }
+    var ppf: Double { length / distance }
     var u: Pt { Pt(x: (plate.x - rubber.x) / length, y: (plate.y - rubber.y) / length) }
     var n: Pt {
         let a = u
@@ -171,6 +192,8 @@ struct PitchMetrics: Codable, Equatable {
     var flightTime: Double?          // release to glove, s
     var catchDistance: Double?       // ft from rubber
     var gloveSeen: Bool
+    var throwDistance: Double? = nil // release to glove, ft
+    var bullpen: Bool = true
 
     static func compute(track: PitchTrack, calib: Calibration, settings: PitchSettings) -> PitchMetrics? {
         let fl = track.flight
@@ -184,26 +207,28 @@ struct PitchMetrics: Codable, Equatable {
         let vRel = F.v / (1 + k * F.v * tr)
         let v0 = vRel / FT_PER_MPH + settings.correctionMph
         let v0f = v0 * FT_PER_MPH
-        let dA = PLATE_FRONT - ext
+        let dA = calib.target - ext
         let T = (exp(k * dA) - 1) / (k * v0f)
         let vPlate = v0 * exp(-k * dA)
-        let perceived = v0 * (exp(k * (PLATE_FRONT - settings.avgExtension)) - 1) / (exp(k * dA) - 1)
-        let relH = Physics.polyAt(fl.map { (t: Double($0.f - f0) / C, h: $0.h) }, tr) + settings.moundInches / 12
+        let perceived = v0 * (exp(k * (calib.target - settings.avgExtension)) - 1) / (exp(k * dA) - 1)
+        let relH = Physics.polyAt(fl.map { (t: Double($0.f - f0) / C, h: $0.h) }, tr) + (calib.bullpen ? settings.moundInches / 12 : 0)
 
-        var flightTime: Double? = nil, catchDist: Double? = nil
+        var flightTime: Double? = nil, catchDist: Double? = nil, thrown: Double? = nil
         if let c = track.catchInfo {
             let tc = Double(c.f - f0) / C - tr
             flightTime = tc
             catchDist = calib.toField(c.point).s
+            if c.glove { thrown = catchDist! - ext }
         }
-        let slow = C < 100
+        let slow = C < 100, pen = calib.bullpen
         return PitchMetrics(velo: v0, plateVelo: vPlate, timeToPlate: T,
-                            extensionFt: slow ? nil : ext,
+                            extensionFt: slow || !pen ? nil : ext,
                             releaseHeightFt: slow ? nil : relH,
-                            perceived: slow ? nil : perceived,
+                            perceived: slow || !pen ? nil : perceived,
                             points: fl.count, scatterIn: F.rms.map { $0 * 12 },
                             flightTime: flightTime, catchDistance: catchDist,
-                            gloveSeen: track.catchInfo?.glove ?? false)
+                            gloveSeen: track.catchInfo?.glove ?? false,
+                            throwDistance: thrown, bullpen: pen)
     }
 }
 
@@ -268,7 +293,8 @@ final class PitchDetector {
         resetScanner()
         guard let c = c, c.isValid else { return }
         // crop around the lane: s from -4 to 68 ft, h from -1.5 to 10.5 ft
-        let corners = [(-4.0, -1.5), (-4.0, 10.5), (68.0, -1.5), (68.0, 10.5)].map { c.toPx(s: $0.0, h: $0.1) }
+        let far = c.distance + 7.5
+        let corners = [(-4.0, -1.5), (-4.0, 10.5), (far, -1.5), (far, 10.5)].map { c.toPx(s: $0.0, h: $0.1) }
         var x0 = Int(floor(corners.map { $0.x }.min()!)), x1 = Int(ceil(corners.map { $0.x }.max()!))
         var y0 = Int(floor(corners.map { $0.y }.min()!)), y1 = Int(ceil(corners.map { $0.y }.max()!))
         x0 = max(0, x0) & ~1; y0 = max(0, y0) & ~1
@@ -456,18 +482,20 @@ final class PitchDetector {
     private var minPts: Int { fps >= 200 ? 8 : fps >= 100 ? 6 : 4 }
 
     private func good(_ ch: Chain) -> Bool {
-        ch.pts.count >= minPts && ch.pts.last!.s - ch.pts[0].s >= 12
+        ch.pts.count >= minPts && ch.pts.last!.s - ch.pts[0].s >= min(12, 0.4 * (calib?.distance ?? 60.5))
     }
 
     private func step(f: Int, cands: [Detection], big: [Detection]) {
-        let vmin = 45 * FT_PER_MPH / fps, vmax = 115 * FT_PER_MPH / fps
+        let vmin = ((calib?.bullpen ?? true) ? 45 : 30) * FT_PER_MPH / fps, vmax = 115 * FT_PER_MPH / fps
         bigs[f] = big.filter { $0.s > 40 }
         if bigs.count > 400, let oldest = bigs.keys.min() { bigs.removeValue(forKey: oldest) }
         var used = [Bool](repeating: false, count: cands.count)
         chains.sort { $0.pts.count > $1.pts.count }
         for ch in chains where !ch.done {
             let L = ch.pts.last!, gap = Double(f - L.f)
-            let ps = L.s + ch.vs * gap, ph = L.h + ch.vh * gap, tol = 0.3 + 0.2 * gap
+            // a long track can coast through frames where the ball is hidden (white background, glare)
+            let long = ch.pts.count >= 8
+            let ps = L.s + ch.vs * gap, ph = L.h + ch.vh * gap, tol = 0.3 + (long ? 0.04 : 0.2) * gap
             var bi = -1, bd = tol
             for (i, c) in cands.enumerated() where !used[i] {
                 let d = hypot(c.s - ps, (c.h - ph) * 1.3)
@@ -483,7 +511,7 @@ final class PitchDetector {
                 ch.vs = sm ? ch.vs * 0.7 + vs * 0.3 : vs
                 ch.vh = sm ? ch.vh * 0.7 + vh * 0.3 : vh
                 ch.pts.append(bc)
-            } else if gap >= 3 || (ch.pts.count < 4 && gap >= 2) {
+            } else if gap >= (long ? max(3, (0.08 * fps).rounded()) : 3) || (ch.pts.count < 4 && gap >= 2) {
                 ch.done = true
             }
         }
@@ -534,7 +562,7 @@ final class PitchDetector {
         }
         var runs: [[Detection]] = [], cur: [Detection] = []
         for p in P {
-            if let last = cur.last, p.f - last.f > 3 { runs.append(cur); cur = [] }
+            if let last = cur.last, Double(p.f - last.f) > max(3, (0.1 * fps).rounded()) { runs.append(cur); cur = [] }
             cur.append(p)
         }
         runs.append(cur)
@@ -653,6 +681,101 @@ final class PitchDetector {
         for f in (L.f + 1)...(L.f + 6) {
             for b in bigs[f] ?? [] where hypot(b.s - ps, b.h - ph) < 2.5 { glove = true }
         }
-        return CatchInfo(f: L.f + 1, point: c.toPx(s: ps, h: ph), glove: glove || L.s > 56)
+        return CatchInfo(f: L.f + 1, point: c.toPx(s: ps, h: ph), glove: glove || L.s > c.target - 4.5)
+    }
+}
+
+// MARK: - Finding the rubber and plate
+
+/// From the side, the rubber (6 in deep) and home plate (17 in deep) are white slivers at ground level,
+/// 60 ft 6 in apart. Feed a few frames spread over a couple of seconds; the median removes anything moving.
+/// Then the white, flat shapes are paired up and the pair whose sizes and spacing best fit a real mound wins.
+final class MarkFinder {
+    let width: Int, height: Int
+    private let ds: Int, W: Int, H: Int
+    private var ys: [[UInt8]] = [], cbs: [[UInt8]] = [], crs: [[UInt8]] = []
+
+    init(width: Int, height: Int) {
+        self.width = width; self.height = height
+        ds = width > 960 ? 2 * Int((Double(width) / 1920).rounded(.up)) : 1   // even, so chroma lines up
+        W = width / ds; H = height / ds
+    }
+
+    var count: Int { ys.count }
+
+    func add(_ v: FrameView) {
+        guard v.width == width, v.height == height else { return }
+        var y = [UInt8](repeating: 0, count: W * H), cb = y, cr = y
+        for Y in 0..<H {
+            let sy = Y * ds
+            for X in 0..<W {
+                let sx = X * ds
+                var acc = 0
+                for dy in 0..<ds { for dx in 0..<ds { acc += Int(v.y[(sy + dy) * v.yStride + sx + dx]) } }
+                y[Y * W + X] = UInt8(acc / (ds * ds))
+                let uvi = (sy / 2) * v.uvStride + (sx / 2) * 2
+                cb[Y * W + X] = v.uv[uvi]; cr[Y * W + X] = v.uv[uvi + 1]
+            }
+        }
+        ys.append(y); cbs.append(cb); crs.append(cr)
+    }
+
+    func find() -> (rubber: Pt, plate: Pt)? {
+        let n = ys.count, N = W * H
+        guard n >= 3 else { return nil }
+        var lum = [UInt8](repeating: 0, count: N), chroma = [Int](repeating: 0, count: N)
+        var tmp = [UInt8](repeating: 0, count: n)
+        func median(_ src: [[UInt8]], _ i: Int) -> UInt8 {
+            for k in 0..<n { tmp[k] = src[k][i] }
+            tmp.sort()
+            return tmp[n / 2]
+        }
+        var hist = [Int](repeating: 0, count: 256)
+        for i in 0..<N {
+            let l = median(ys, i)
+            lum[i] = l; hist[Int(l)] += 1
+            chroma[i] = abs(Int(median(cbs, i)) - 128) + abs(Int(median(crs, i)) - 128)
+        }
+        var acc = 0, p995 = 255
+        for v in stride(from: 255, through: 0, by: -1) { acc += hist[v]; if Double(acc) > Double(N) * 0.005 { p995 = v; break } }
+        let th = max(150, Int(Double(p995) * 0.8))
+        func white(_ i: Int) -> Bool { Int(lum[i]) >= th && chroma[i] < 30 }
+
+        struct Blob { var x0: Int, x1: Int, y: Double, y1: Int, w: Int, h: Int }
+        var seen = [Bool](repeating: false, count: N), blobs: [Blob] = []
+        for i in 0..<N where !seen[i] && white(i) {
+            var q = [i]; seen[i] = true
+            var x0 = Int.max, x1 = -1, y0 = Int.max, y1 = -1, cnt = 0, sy = 0
+            while let j = q.popLast() {
+                let x = j % W, y = j / W
+                cnt += 1; sy += y
+                x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+                for k in [j - 1, j + 1, j - W, j + W] {
+                    if k < 0 || k >= N || seen[k] || abs(k % W - x) > 1 || !white(k) { continue }
+                    seen[k] = true; q.append(k)
+                }
+            }
+            let w = x1 - x0 + 1, h = y1 - y0 + 1
+            if cnt >= 2 && w >= 2 && Double(w) >= 1.8 * Double(h) && Double(h) <= max(4, Double(H) * 0.02)
+                && Double(w) < Double(W) * 0.1 && Double(y0) > Double(H) * 0.2 {
+                blobs.append(Blob(x0: x0, x1: x1, y: Double(sy) / Double(cnt), y1: y1, w: w, h: h))
+            }
+        }
+        var best: (score: Double, r: Blob, p: Blob, right: Bool)? = nil
+        for r in blobs {
+            for p in blobs where !(p.x0 == r.x0 && p.y1 == r.y1) {
+                let dx = Double(p.x0 + p.x1) / 2 - Double(r.x0 + r.x1) / 2, dy = p.y - r.y, adx = abs(dx)
+                if adx < Double(W) * 0.3 || abs(dy) > 0.15 * adx || Double(p.w) < Double(r.w) * 1.2 { continue }
+                let D = hypot(dx, dy)
+                let er = log(Double(r.w) / (0.0083 * D)), ep = log(Double(p.w) / (0.0235 * D))
+                let tilt = (dy / adx) / 0.05
+                let score = er * er + ep * ep + tilt * tilt * 0.3
+                if best == nil || score < best!.score { best = (score, r, p, dx > 0) }
+            }
+        }
+        guard let b = best, b.score <= 2.5 else { return nil }
+        let s = Double(ds)
+        let rx = b.right ? Double(b.r.x1 + 1) : Double(b.r.x0), px = b.right ? Double(b.p.x1 + 1) : Double(b.p.x0)
+        return (Pt(x: rx * s, y: Double(b.r.y1 + 1) * s), Pt(x: px * s, y: Double(b.p.y1 + 1) * s))
     }
 }
