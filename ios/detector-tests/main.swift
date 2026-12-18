@@ -13,9 +13,11 @@ let fh = FileHandle(forReadingAtPath: a[1])!
 let fsize = W * H * 3 / 2
 var i = 0
 let start = Date()
+let drop = Int(ProcessInfo.processInfo.environment["DROP"] ?? "") ?? 0
 while true {
     let d = fh.readData(ofLength: fsize)
     if d.count < fsize { break }
+    if drop > 0 && i % drop == 5 { i += 1; continue }   // simulate a dropped camera frame
     d.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
         let p = raw.bindMemory(to: UInt8.self).baseAddress!
         det.process(FrameView(y: p, yStride: W, uv: p + W * H, uvStride: W, width: W, height: H), time: 100.0 + Double(i) / fps)

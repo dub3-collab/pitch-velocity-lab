@@ -834,7 +834,7 @@ async function analyzeBehind(autoSave){
       }
     }finally{streamStop()}
     window.__bvdbg={best:sc.best&&sc.best.pts.map(p=>[p.f,Math.round(p.x),Math.round(p.y),+p.dia.toFixed(1)])};
-    const R=sc.best?bvFit(sc.best.pts):null;
+    const R=sc.best&&!stopReq?bvFit(sc.best.pts):null;
     if(!R){BV.res=null;compute();toast(stopReq?'Stopped':'No pitch found. Check the rubber and plate taps and the frame rates.');return}
     BV.res=R;compute();await seek(R.pts[0].f);ok=true;
     if(autoSave&&st.result){savePitch();toast(`Found and saved pitch ${log.length}: ${fmt(st.result.v)} mph, run ${fmt(st.result.hb)} in, ride ${fmt(st.result.ivb)} in`)}
@@ -861,6 +861,7 @@ function bvCompute(){
   set('rC',`Crossed the plate ${ftin(R.plateY)} high, ${fmt(Math.abs(px*12),0)} in ${lr(px)}`);
   set('rCs',`Tracked from ${fmt(R.dRange[0],0)} ft to ${fmt(R.dRange[1],0)} ft from the rubber, frames ${R.pts[0].f} to ${R.pts[R.pts.length-1].f}. Extension is taken from Model settings; film from the side for a measured one.`);
   const q=$('quality');q.innerHTML='';const s=document.createElement('span');const warn=[];
+  if(capFps()<100)warn.push('Run and ride need 120+ fps slo-mo; at this frame rate they are rough.');
   if(R.span<25)warn.push('The ball was followed for under 25 ft, so the break is rough.');
   if(v<45||v>110)warn.push('Velocity is out of the usual range. Check the rubber and plate taps.');
   s.textContent=`Fit scatter ${fmt(R.rms*12,1)} in. `+warn.join(' ');if(warn.length)s.className='warn';q.append(s);
@@ -893,6 +894,7 @@ async function analyze(autoSave){
   try{
     fcache.clear();await streamStart(Math.max(0,from-1));
     let r;try{r=await scanForPitch(from)}finally{streamStop()}
+    if(stopReq||!axis())r=null;
     if(!r){toast(stopReq?'Stopped':'No pitch found. Check the frame rates, or tap the ball at release and use Track from here.');return}
     progress(0.99,'Following the ball into the hand');
     // At normal-video frame rates the hand moves too far between frames to follow, so release is put half a frame before the first free-flight point.
@@ -998,7 +1000,9 @@ async function autoCalibrate(quiet){
 $('bFindCal').onclick=()=>autoCalibrate(false);
 // Wipe the rubber and plate marks, the ball track, release and catch marks, and the saved calibration for this setup.
 function clearFrame(){
-  st.rubber=st.plate=null;st.balls=[];st.catch=null;st.relT=0;crop=null;LV.sc=null;BV.rub=[];BV.pl=[];BV.res=null;
+  // stop a scan in progress first, so it does not keep writing into the frame being cleared
+  stopReq=true;
+  st.rubber=st.plate=null;st.balls=[];st.catch=null;st.relT=0;LV.sc=null;BV.rub=[];BV.pl=[];BV.res=null;
   try{localStorage.removeItem(calKey())}catch(e){}
   compute();draw();setMode('rubber');
   toast(isBehind()?'Cleared. Tap both front corners of the rubber, then of the plate.':isPen()?'Cleared. Tap the rubber and plate, or press Find rubber and plate.':'Cleared. Tap the thrower and the target again.');
@@ -1034,6 +1038,7 @@ function applySetup(){
   try{localStorage.setItem(SETUPKEY,JSON.stringify({setup:$('setup').value,dist:$('dist').value}))}catch(e){}
 }
 function setupChanged(){
+  if(LV.on&&isBehind()){liveStop();toast('Live camera works with the side views. Record clips for the behind view.')}
   applySetup();crop=null;LV.sc=null;
   // each setup keeps its own calibration
   st.rubber=st.plate=null;BV.res=null;

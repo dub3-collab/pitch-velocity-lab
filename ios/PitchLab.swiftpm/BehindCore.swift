@@ -199,7 +199,7 @@ final class BehindDetector {
 
         // frame M is K frames old; A is K before it and B (the newest) K after it
         guard ringCount > 2 * K, time > holdUntil, let A = frame(at: 2 * K), let M = frame(at: K), let B = frame(at: 0),
-              M.f - A.f == K, B.f - M.f == K else { return }
+              abs(M.f - A.f - K) <= 2, abs(B.f - M.f - K) <= 2 else { return }   // allows a dropped frame or two
         let cands = blobs(A, M, B)
         onCandidates?(M.f, cands)
         step(M.f, cands)

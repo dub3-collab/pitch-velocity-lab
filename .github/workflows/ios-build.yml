@@ -5,7 +5,12 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: macos-14
+    # Mac runners are sometimes short; try two images and pass if either builds.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +29,6 @@ jobs:
       - name: Detector tests (Swift on macOS)
         working-directory: ios
         run: |
-          swiftc -O PitchLab.swiftpm/PitchCore.swift detector-tests/main.swift -o harness
+          swiftc -O PitchLab.swiftpm/PitchCore.swift PitchLab.swiftpm/BehindCore.swift detector-tests/main.swift -o harness
           swiftc -O PitchLab.swiftpm/PitchCore.swift PitchLab.swiftpm/BehindCore.swift detector-tests/behind/main.swift -o behind
           echo "harness built"

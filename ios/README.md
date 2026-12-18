@@ -50,6 +50,6 @@ A paid Apple Developer account ($99/year) extends that to a year and allows Test
 - `BehindCore.swift`: the behind-the-mound (run and ride) detector and math.
 - `../detector-tests/behind/main.swift`: runs the behind-the-mound detector on raw NV12 video.
 - `../detector-tests/main.swift`: runs the detector on raw NV12 video files, used to test it off the phone:
-  `swiftc -O PitchLab.swiftpm/PitchCore.swift detector-tests/main.swift -o harness` then
+  `swiftc -O PitchLab.swiftpm/PitchCore.swift PitchLab.swiftpm/BehindCore.swift detector-tests/main.swift -o harness` then
   `./harness clip.nv12 1920 1080 240 rubberX rubberY plateX plateY` (make the file with
   `ffmpeg -i clip.mp4 -f rawvideo -pix_fmt nv12 clip.nv12`).

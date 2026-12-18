@@ -24,6 +24,7 @@ struct ContentView: View {
     @State private var tempRubber: Pt? = nil
     @State private var tempPts: [Pt] = []      // behind view: corners placed so far
     @State private var lastPath: [Pt] = []
+    @State private var markError = false
     @State private var last: LoggedPitch? = nil
     @State private var lastTrack: [Pt] = []
     @State private var lastCatch: Pt? = nil
@@ -135,7 +136,7 @@ struct ContentView: View {
                     "Drag to one front corner of home plate (the edge facing the mound)", "Drag to the other front corner of home plate"][min(calibStep, 4) - 1]
         }
         if store.isBehind {
-            if store.behindCalibration == nil { return "Tap Set up and mark the rubber and plate corners" }
+            if store.behindCalibration == nil { return markError ? "Those marks didn't work. The plate should look narrower or wider than the rubber. Tap Set up to try again." : "Tap Set up and mark the rubber and plate corners" }
             return "Watching for a pitch · run and ride"
         }
         if calibStep == 1 { return store.isBullpen ? "Drag to the front edge of the rubber" : "Drag to where the thrower plants their front foot" }
@@ -168,7 +169,7 @@ struct ContentView: View {
                     if tempPts.count >= 4 {
                         let b = BehindCalibration(rubber: Array(tempPts[0..<2]), plate: Array(tempPts[2..<4]),
                                                   width: Int(camera.bufferSize.width), height: Int(camera.bufferSize.height))
-                        if b.isValid { store.behindCalibration = b; camera.setBehindCalibration(b) }
+                        if b.isValid { store.behindCalibration = b; camera.setBehindCalibration(b); markError = false } else { markError = true }
                         tempPts = []; calibStep = 0
                     } else { calibStep = tempPts.count + 1 }
                     dragPoint = nil
