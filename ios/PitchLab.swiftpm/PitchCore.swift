@@ -237,7 +237,7 @@ struct PitchMetrics: Codable, Equatable {
         let slow = C < 100, pen = calib.bullpen
         // Trackman-style movement: induced vertical break (ride compared with gravity alone) and approach angle.
         let tilt = pen ? atan((10.0 / 12) / 60.5) : 0
-        let haveBreak = !slow && fl.count >= 10
+        let haveBreak = pen && !slow && fl.count >= 10  // IVB and VAA are pitch stats; skip them for catch play and nets
         let ivb: Double? = haveBreak ? 0.5 * (2 * c2 + 32.174 * cos(tilt)) * T * T * 12 : nil
         let vaa: Double? = haveBreak && pen ? (atan2(vh(tr + T), v0f * exp(-k * dA)) - tilt) * 180 / .pi : nil
         return PitchMetrics(velo: v0, plateVelo: vPlate, timeToPlate: T,

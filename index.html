@@ -434,7 +434,7 @@ function compute(){
   const dA=TARGET()-f.ext, T=(Math.exp(k*dA)-1)/(k*v0f);
   // Trackman-style movement (bullpen, slo-mo only): induced vertical break and vertical approach angle.
   const tilt=isPen()?Math.atan((10/12)/60.5):0;
-  const ivb=f.ah!=null&&capFps()>=100?0.5*(f.ah+32.174*Math.cos(tilt))*T*T*12:null;
+  const ivb=isPen()&&f.ah!=null&&capFps()>=100?0.5*(f.ah+32.174*Math.cos(tilt))*T*T*12:null;
   const vaa=f.ah!=null&&capFps()>=100?Math.atan2(f.vh(f.tr+T),v0f*Math.exp(-k*dA))*180/Math.PI-tilt*180/Math.PI:null;
   const vPlate=v0*Math.exp(-k*dA);
   const perceived=v0*(Math.exp(k*(TARGET()-avg))-1)/(Math.exp(k*dA)-1);
@@ -458,7 +458,7 @@ function compute(){
   else{set('rC',`Release at frame ${flight()[0].f}`);set('rCs','No catch detected. Run Find pitch automatically to detect the glove.')}
   $('bSave').disabled=false;
   st.result={v:v0,perc:perceived,ext:f.ext,h:relH,vPlate,T,n:f.n,rms:f.rms,ivb,vaa:isPen()?vaa:null};
-  set('rB',ivb==null?'–':fmt(ivb)+' in');set('rBs',ivb==null?(capFps()<100?'needs 120+ fps slo-mo':'needs a longer track'):'ride vs gravity alone, approximate');
+  set('rB',ivb==null?'–':fmt(ivb)+' in');set('rBs',ivb==null?(!isPen()?'bullpen only':capFps()<100?'needs 120+ fps slo-mo':'needs a longer track'):'ride vs gravity alone, approximate');
   set('rA',st.result.vaa==null?'–':fmt(st.result.vaa)+'°');set('rAs',isPen()?'at the plate, approximate':'bullpen only');
   // At normal-video frame rates the ball moves 2 to 4 ft between frames, too far to place the release point.
   if(!isPen()){set('rE','–');set('rEs','bullpen only');set('rP','–');set('rPs','bullpen only');set('rH',ftin(f.h));st.result.h=f.h;Object.assign(st.result,{ext:null,perc:null})}
