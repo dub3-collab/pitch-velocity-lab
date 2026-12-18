@@ -781,7 +781,7 @@ function bvScanner(C){
     if(seeds.length>120)seeds=seeds.slice(-120);
     chains=chains.filter(ch=>!ch.done||good(ch));
     for(const ch of chains)if(good(ch)&&(!S.best||ch.pts.length>S.best.pts.length))S.best=ch;
-    if(S.best&&S.best.done&&S.stopAt===Infinity)S.stopAt=f+Math.round(0.1*C);
+    if(S.best){if(!S.best.done)S.stopAt=Infinity;else if(S.stopAt===Infinity)S.stopAt=f+Math.round(0.1*C)}
   };
   return S;
 }

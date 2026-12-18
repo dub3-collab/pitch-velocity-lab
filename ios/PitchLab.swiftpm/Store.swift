@@ -13,6 +13,8 @@ struct LoggedPitch: Codable, Identifiable, Equatable {
     var radarExt: Double?
     /// Pitch type tag such as FB, SL, CH. Optional so older saved logs still load.
     var type: String?
+    /// "R" or "L" (behind-the-mound pitches)
+    var throwsHand: String? = nil
 }
 
 let pitchTypes = ["FB", "2S", "CT", "SL", "SW", "CB", "CH", "SPL", "KN", "Throw"]
@@ -31,9 +33,14 @@ final class Store: ObservableObject {
     /// Throwing distance in feet for catch play and nets (bullpen is always 60 ft 6 in).
     @Published var distance: Double { didSet { UserDefaults.standard.set(distance, forKey: "distance") } }
     @Published var autoFind: Bool { didSet { UserDefaults.standard.set(autoFind, forKey: "autoFind") } }
+    /// Four points for the behind-the-mound view (both rubber corners, both plate corners).
+    @Published var behindCalibration: BehindCalibration? { didSet { save(behindCalibration, key: "behindCalibration") } }
+    /// "R" or "L": which way is arm side for run.
+    @Published var throwsHand: String { didSet { UserDefaults.standard.set(throwsHand, forKey: "throwsHand") } }
 
     var isBullpen: Bool { setup == "bullpen" }
-    var setupName: String { ["bullpen": "Bullpen", "catch": "Catch play", "net": "Net or wall"][setup] ?? "Bullpen" }
+    var isBehind: Bool { setup == "behind" }
+    var setupName: String { ["bullpen": "Bullpen", "catch": "Catch play", "net": "Net or wall", "behind": "Behind the mound"][setup] ?? "Bullpen" }
 
     init() {
         let d = UserDefaults.standard
@@ -46,6 +53,8 @@ final class Store: ObservableObject {
         setup = d.string(forKey: "setup") ?? "bullpen"
         distance = d.object(forKey: "distance") as? Double ?? 60
         autoFind = d.object(forKey: "autoFind") as? Bool ?? true
+        behindCalibration = Store.load(BehindCalibration.self, key: "behindCalibration")
+        throwsHand = d.string(forKey: "throwsHand") ?? "R"
         if let data = try? Data(contentsOf: Store.logURL),
            let l = try? JSONDecoder().decode([LoggedPitch].self, from: data) {
             log = l
@@ -94,7 +103,7 @@ final class Store: ObservableObject {
 
     struct SummaryRow: Identifiable {
         var id: String { pitcher + "|" + type }
-        let pitcher: String, type: String, count: Int, top: Double, avg: Double, ivb: Double?, ext: Double?
+        let pitcher: String, type: String, count: Int, top: Double, avg: Double, ivb: Double?, ext: Double?, run: Double?
     }
 
     /// Per pitcher and pitch type: count, top and average velocity, average IVB and extension.
@@ -112,7 +121,7 @@ final class Store: ObservableObject {
             let v = ps.map { $0.metrics.velo }
             return SummaryRow(pitcher: ps[0].pitcher.isEmpty ? "–" : ps[0].pitcher, type: ps[0].type ?? "–", count: ps.count,
                               top: v.max() ?? 0, avg: avg(v) ?? 0,
-                              ivb: avg(ps.compactMap { $0.metrics.ivb }), ext: avg(ps.compactMap { $0.metrics.extensionFt }))
+                              ivb: avg(ps.compactMap { $0.metrics.ivb }), ext: avg(ps.compactMap { $0.metrics.extensionFt }), run: avg(ps.compactMap { $0.metrics.run }))
         }
     }
 
@@ -120,12 +129,12 @@ final class Store: ObservableObject {
         let f = ISO8601DateFormatter()
         func n(_ v: Double?, _ d: Int = 2) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "" }
         func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
-        var rows = ["pitch,time,pitcher,velo_mph,perceived_mph,extension_ft,release_height_ft,plate_velo_mph,time_to_plate_ms,flight_time_ms,points,radar_velo,radar_ext,correction_mph,setup,throw_distance_ft,ivb_in,vaa_deg,pitch_type"]
+        var rows = ["pitch,time,pitcher,velo_mph,perceived_mph,extension_ft,release_height_ft,plate_velo_mph,time_to_plate_ms,flight_time_ms,points,radar_velo,radar_ext,correction_mph,setup,throw_distance_ft,ivb_in,vaa_deg,pitch_type,run_in_arm_side,release_side_ft,plate_side_in,plate_height_ft,throws"]
         for (i, p) in log.enumerated() {
             let m = p.metrics
             rows.append([String(i + 1), f.string(from: p.date), q(p.pitcher), n(m.velo), n(m.perceived), n(m.extensionFt),
                          n(m.releaseHeightFt), n(m.plateVelo), n(m.timeToPlate * 1000, 0), n(m.flightTime.map { $0 * 1000 }, 0),
-                         String(m.points), n(p.radarVelo, 1), n(p.radarExt), n(settings.correctionMph, 1), m.bullpen ? "bullpen" : "throw", n(m.throwDistance, 1), n(m.ivb, 1), n(m.vaa, 1), q(p.type ?? "")].joined(separator: ","))
+                         String(m.points), n(p.radarVelo, 1), n(p.radarExt), n(settings.correctionMph, 1), m.bullpen ? "bullpen" : "throw", n(m.throwDistance, 1), n(m.ivb, 1), n(m.vaa, 1), q(p.type ?? ""), n(m.run, 1), n(m.releaseSide), n(m.plateSide.map { $0 * 12 }, 1), n(m.plateHeight), p.throwsHand ?? ""].joined(separator: ","))
         }
         return rows.joined(separator: "\n")
     }

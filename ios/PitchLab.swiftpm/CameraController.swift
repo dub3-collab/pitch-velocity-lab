@@ -19,6 +19,8 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
 
     /// Called on the main queue for every detected pitch.
     var onPitch: ((PitchTrack, Calibration) -> Void)?
+    /// Called on the main queue for every pitch seen from behind the mound.
+    var onBehindPitch: ((BehindResult) -> Void)?
 
     private let output = AVCaptureVideoDataOutput()
     private let sessionQueue = DispatchQueue(label: "pitchlab.session")
@@ -26,6 +28,9 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
     private var device: AVCaptureDevice?
     private var detector: PitchDetector?
     private var pendingCalibration: Calibration?
+    private var behind: BehindDetector?
+    private var pendingBehind: BehindCalibration?
+    private var behindSettings = (ext: 6.0, mound: 10.0)
     private var dragPct = 8.0
     private var frameCount = 0
     private var frameWindowStart = CACurrentMediaTime()
@@ -128,6 +133,11 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
             }
             if let c = self.pendingCalibration { d.setCalibration(c) }
             self.detector = d
+            let bd = BehindDetector(fps: fps)
+            bd.dragPct = self.dragPct; bd.avgExtension = self.behindSettings.ext; bd.moundInches = self.behindSettings.mound
+            bd.onPitch = { [weak self] r in DispatchQueue.main.async { self?.onBehindPitch?(r) } }
+            bd.setCalibration(self.pendingBehind)
+            self.behind = bd
         }
     }
 
@@ -140,10 +150,27 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
         }
     }
 
+    /// Behind-the-mound marks; nil turns that view off.
+    func setBehindCalibration(_ c: BehindCalibration?) {
+        videoQueue.async {
+            self.pendingBehind = c
+            self.behind?.setCalibration(c)
+        }
+    }
+
+    func setBehindSettings(avgExtension: Double, moundInches: Double) {
+        videoQueue.async {
+            self.behindSettings = (avgExtension, moundInches)
+            self.behind?.avgExtension = avgExtension
+            if self.behind?.moundInches != moundInches { self.behind?.moundInches = moundInches; self.behind?.setCalibration(self.pendingBehind) }
+        }
+    }
+
     func setDrag(_ pct: Double) {
         videoQueue.async {
             self.dragPct = pct
             self.detector?.dragPct = pct
+            self.behind?.dragPct = pct
         }
     }
 
@@ -199,6 +226,7 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
                              uvStride: CVPixelBufferGetBytesPerRowOfPlane(pb, 1),
                              width: w, height: h)
         detector?.process(view, time: t)
+        behind?.process(view, time: t)
         feedMarks(view, time: t)
 
         frameCount += 1

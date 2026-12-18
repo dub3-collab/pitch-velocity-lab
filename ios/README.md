@@ -29,6 +29,9 @@ A paid Apple Developer account ($99/year) extends that to a year and allows Test
   enough back that the rubber and the plate are both in view. Zoom in Settings if needed, before calibrating.
 - Pick the setup (Bullpen, Catch, Net/wall). In the bullpen press **Find** (or turn on automatic finding in Settings) to locate
   the rubber and plate. For catch play or a net, set the distance with the stepper and tap the thrower's spot and the target.
+- **Behind** (run and ride): put the phone behind the mound, up high and a little to one side, tap **Set up** and drag to both
+  front corners of the rubber, then both front corners of the plate. Pick Right- or Left-handed. Each pitch then shows run,
+  ride, release side and height, and where it crossed the plate, and the phone says the velocity, run and ride.
 - Pick the pitch type in the side panel; it is saved with each pitch and can be changed in the Log.
 - To place the marks by hand, tap **Tap**, drag the crosshair to the front edge of the rubber, lift, then to the back point of home plate.
   Gold ticks then mark every 10 ft; check that they look right. The calibration is kept until you change zoom.
@@ -44,6 +47,8 @@ A paid Apple Developer account ($99/year) extends that to a year and allows Test
 - `PitchCore.swift`: detection and physics, plain Swift. The same algorithm as the web app.
 - `CameraController.swift`: 240 fps capture, fast shutter, zoom.
 - `ContentView.swift`, `LogViews.swift`, `Store.swift`: screens and saved data.
+- `BehindCore.swift`: the behind-the-mound (run and ride) detector and math.
+- `../detector-tests/behind/main.swift`: runs the behind-the-mound detector on raw NV12 video.
 - `../detector-tests/main.swift`: runs the detector on raw NV12 video files, used to test it off the phone:
   `swiftc -O PitchLab.swiftpm/PitchCore.swift detector-tests/main.swift -o harness` then
   `./harness clip.nv12 1920 1080 240 rubberX rubberY plateX plateY` (make the file with

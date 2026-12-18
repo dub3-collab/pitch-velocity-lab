@@ -202,6 +202,20 @@ struct PitchMetrics: Codable, Equatable {
     var bullpen: Bool = true
     var ivb: Double? = nil           // induced vertical break, inches
     var vaa: Double? = nil           // vertical approach angle, degrees
+    // Behind-the-mound view. Sides are arm side positive.
+    var run: Double? = nil           // horizontal break, inches
+    var releaseSide: Double? = nil   // ft from the rubber's center
+    var plateSide: Double? = nil     // ft from the plate's center
+    var plateHeight: Double? = nil   // ft
+
+    /// Converts a behind-the-mound measurement; `arm` is +1 for a right-hander and -1 for a left-hander.
+    static func fromBehind(_ b: BehindMetrics, arm: Double, settings: PitchSettings) -> PitchMetrics {
+        PitchMetrics(velo: b.velo + settings.correctionMph, plateVelo: b.plateVelo + settings.correctionMph, timeToPlate: b.timeToPlate,
+                     extensionFt: nil, releaseHeightFt: b.releaseHeight, perceived: nil, points: b.points, scatterIn: b.scatterIn,
+                     flightTime: nil, catchDistance: nil, gloveSeen: false, throwDistance: nil, bullpen: true,
+                     ivb: b.ride, vaa: b.vaa, run: b.run * arm, releaseSide: b.releaseSide * arm,
+                     plateSide: b.plateSide * arm, plateHeight: b.plateHeight)
+    }
 
     static func compute(track: PitchTrack, calib: Calibration, settings: PitchSettings) -> PitchMetrics? {
         let fl = track.flight

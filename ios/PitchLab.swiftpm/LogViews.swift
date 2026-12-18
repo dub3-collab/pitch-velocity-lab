@@ -25,6 +25,7 @@ struct LogView: View {
                                 Text(String(format: "avg %.1f", r.avg))
                                 if let i = r.ivb { Text(String(format: "%.0f in IVB", i)) }
                                 if let e = r.ext { Text(String(format: "%.2f ft", e)) }
+                                if let rn = r.run { Text(String(format: "%.0f in run", rn)) }
                             }
                             .font(.subheadline.monospacedDigit())
                         }
@@ -114,6 +115,7 @@ struct PitchRow: View {
                 Text(p.metrics.perceived.map { String(format: "%.1f perceived", $0) } ?? "")
                 Text(p.metrics.extensionFt.map { String(format: "%.2f ft ext", $0) } ?? "")
                 Text(p.metrics.ivb.map { String(format: "%.0f in IVB", $0) } ?? "")
+                Text(p.metrics.run.map { String(format: "%.0f in %@ run", abs($0), $0 >= 0 ? "arm" : "glove") } ?? "")
             }
             .font(.subheadline.monospacedDigit())
             HStack {
@@ -150,11 +152,16 @@ struct SettingsView: View {
                     }
                     .onChange(of: camera.zoom) { _, _ in
                         if store.calibration != nil { store.calibration = nil; camera.setCalibration(nil) }
+                        if store.behindCalibration != nil { store.behindCalibration = nil; camera.setBehindCalibration(nil) }
                     }
                 }
                 Section("Setup") {
                     Toggle("Find the rubber and plate automatically", isOn: $store.autoFind)
                     Text("In Catch and Net/wall, mark the thrower and the target once and set the distance. The app then measures how far each throw went by itself, even after you back up, as long as the phone doesn't move.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Behind the mound") {
+                    Text("Film from behind the mound, up high (8 ft or more) and a few feet to the side so the pitcher does not hide the plate. Behind the catcher works too. Mark both front corners of the rubber and both front corners of the plate. Run and ride use the average extension below.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Results") {

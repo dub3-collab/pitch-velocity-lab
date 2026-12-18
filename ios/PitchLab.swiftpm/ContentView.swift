@@ -22,6 +22,8 @@ struct ContentView: View {
     @State private var calibStep = 0           // 0 off, 1 placing rubber, 2 placing plate
     @State private var dragPoint: Pt? = nil     // point being placed, buffer pixels
     @State private var tempRubber: Pt? = nil
+    @State private var tempPts: [Pt] = []      // behind view: corners placed so far
+    @State private var lastPath: [Pt] = []
     @State private var last: LoggedPitch? = nil
     @State private var lastTrack: [Pt] = []
     @State private var lastCatch: Pt? = nil
@@ -43,9 +45,12 @@ struct ContentView: View {
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
             camera.onPitch = handlePitch
+            camera.onBehindPitch = handleBehindPitch
+            camera.setBehindSettings(avgExtension: store.settings.avgExtension, moundInches: store.settings.moundInches)
             camera.setDrag(store.settings.dragPct)
             camera.start()
-            if let c = store.calibration { camera.setCalibration(c) }
+            if store.isBehind { camera.setBehindCalibration(store.behindCalibration) }
+            else if let c = store.calibration { camera.setCalibration(c) }
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: camera.bufferSize) { _, size in
@@ -54,14 +59,21 @@ struct ContentView: View {
                 store.calibration = nil
                 camera.setCalibration(nil)
             }
+            if let b = store.behindCalibration, (Int(size.width) != b.width || Int(size.height) != b.height) {
+                store.behindCalibration = nil
+                camera.setBehindCalibration(nil)
+            }
             if store.calibration == nil { autoFindIfWanted() }
         }
         .onChange(of: store.setup) { _, _ in
             store.calibration = nil
             camera.setCalibration(nil)
-            last = nil; lastTrack = []; lastCatch = nil
+            // the behind-the-mound marks are kept, since that camera spot is usually reused
+            camera.setBehindCalibration(store.isBehind ? store.behindCalibration : nil)
+            last = nil; lastTrack = []; lastCatch = nil; lastPath = []; tempPts = []; calibStep = 0
             autoFindIfWanted()
         }
+        .onChange(of: store.settings) { _, s in camera.setBehindSettings(avgExtension: s.avgExtension, moundInches: s.moundInches) }
         .onChange(of: store.distance) { _, d in
             if var c = store.calibration, !c.bullpen {
                 c.distance = d
@@ -118,6 +130,14 @@ struct ContentView: View {
     private var statusText: String {
         if !camera.authorized { return "Camera access is off. Turn it on in Settings, PitchLab." }
         if finding { return "Looking for the rubber and plate…" }
+        if store.isBehind && calibStep > 0 {
+            return ["Drag to one front corner of the rubber", "Drag to the other front corner of the rubber",
+                    "Drag to one front corner of home plate (the edge facing the mound)", "Drag to the other front corner of home plate"][min(calibStep, 4) - 1]
+        }
+        if store.isBehind {
+            if store.behindCalibration == nil { return "Tap Set up and mark the rubber and plate corners" }
+            return "Watching for a pitch · run and ride"
+        }
         if calibStep == 1 { return store.isBullpen ? "Drag to the front edge of the rubber" : "Drag to where the thrower plants their front foot" }
         if calibStep == 2 { return store.isBullpen ? "Drag to the back point of home plate" : "Drag to the target: partner's feet, net or wall" }
         if store.calibration == nil { return store.isBullpen ? "Tap Find or Tap to set the rubber and plate" : "Tap Set up to mark the thrower and the target" }
@@ -128,7 +148,7 @@ struct ContentView: View {
         HStack {
             Text("Touch and drag. The crosshair sits above your finger. Lift to set it.")
                 .font(.system(size: 14))
-            Button("Cancel") { calibStep = 0; dragPoint = nil; tempRubber = nil }
+            Button("Cancel") { calibStep = 0; dragPoint = nil; tempRubber = nil; tempPts = [] }
                 .buttonStyle(.bordered)
         }
         .padding(10)
@@ -143,6 +163,17 @@ struct ContentView: View {
             }
             .onEnded { _ in
                 guard let p = dragPoint else { return }
+                if store.isBehind {
+                    tempPts.append(p)
+                    if tempPts.count >= 4 {
+                        let b = BehindCalibration(rubber: Array(tempPts[0..<2]), plate: Array(tempPts[2..<4]),
+                                                  width: Int(camera.bufferSize.width), height: Int(camera.bufferSize.height))
+                        if b.isValid { store.behindCalibration = b; camera.setBehindCalibration(b) }
+                        tempPts = []; calibStep = 0
+                    } else { calibStep = tempPts.count + 1 }
+                    dragPoint = nil
+                    return
+                }
                 if calibStep == 1 {
                     tempRubber = p
                     calibStep = 2
@@ -190,6 +221,22 @@ struct ContentView: View {
             dot(c.rubber, goldC); dot(c.plate, goldC)
         }
         if let r = tempRubber { dot(r, goldC) }
+        for p in tempPts { dot(p, goldC, 4) }
+        if store.isBehind, calibStep == 0, let b = store.behindCalibration {
+            for pair in [b.rubber, b.plate] where pair.count == 2 {
+                var l = Path(); l.move(to: map.toView(pair[0])); l.addLine(to: map.toView(pair[1]))
+                ctx.stroke(l, with: .color(goldC), lineWidth: 2)
+                dot(pair[0], goldC, 4); dot(pair[1], goldC, 4)
+            }
+            if let g = b.geo {
+                var l = Path(); l.move(to: map.toView(g.mr)); l.addLine(to: map.toView(g.mp))
+                ctx.stroke(l, with: .color(goldC.opacity(0.6)), style: StrokeStyle(lineWidth: 1.5, dash: [6, 6]))
+            }
+            if lastPath.count > 1 {
+                var l = Path(); l.move(to: map.toView(lastPath[0])); for q in lastPath.dropFirst() { l.addLine(to: map.toView(q)) }
+                ctx.stroke(l, with: .color(Color(red: 1, green: 0.35, blue: 0.21)), lineWidth: 3)
+            }
+        }
         if let p = dragPoint { cross(p) }
         if calibStep == 0 {
             for (i, p) in lastTrack.enumerated() { dot(p, i == 0 ? .white : Color(red: 1, green: 0.35, blue: 0.21), i == 0 ? 6 : 3) }
@@ -218,9 +265,17 @@ struct ContentView: View {
                 Text("Bullpen").tag("bullpen")
                 Text("Catch").tag("catch")
                 Text("Net/wall").tag("net")
+                Text("Behind").tag("behind")
             }
             .pickerStyle(.segmented)
-            if !store.isBullpen {
+            if store.isBehind {
+                Picker("Throws", selection: $store.throwsHand) {
+                    Text("Right-handed").tag("R")
+                    Text("Left-handed").tag("L")
+                }
+                .pickerStyle(.segmented)
+            }
+            if !store.isBullpen && !store.isBehind {
                 Stepper(String(format: "Distance %.0f ft", store.distance), value: $store.distance, in: 15...200, step: 5)
                     .font(.system(size: 15))
             }
@@ -237,7 +292,7 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent).tint(gold).foregroundStyle(.black)
                         .disabled(finding)
                 }
-                Button { calibStep = 1; dragPoint = nil } label: { Label(store.isBullpen ? "Tap" : "Set up", systemImage: "scope") }
+                Button { calibStep = 1; dragPoint = nil; tempPts = [] } label: { Label(store.isBullpen ? "Tap" : "Set up", systemImage: "scope") }
                     .buttonStyle(.bordered)
                 Button { clearFrame() } label: { Image(systemName: "eraser") }
                     .buttonStyle(.bordered)
@@ -261,7 +316,13 @@ struct ContentView: View {
                 Text("mph").font(.system(size: 18, weight: .semibold)).foregroundStyle(gold)
             }
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                if m.bullpen {
+                if let run = m.run {
+                    row("Run", String(format: "%.1f in %@ side", abs(run), run >= 0 ? "arm" : "glove"))
+                    row("Ride", m.ivb.map { String(format: "%.1f in", $0) } ?? "–")
+                    row("Release side", m.releaseSide.map { String(format: "%.1f ft %@", abs($0), $0 >= 0 ? "arm side" : "glove side") } ?? "–")
+                    row("Crossed plate", (m.plateHeight.map { feetInches($0) } ?? "–") + (m.plateSide.map { String(format: " high, %.0f in %@", abs($0 * 12), $0 >= 0 ? "arm" : "glove") } ?? ""))
+                    row("Approach angle", m.vaa.map { String(format: "%.1f°", $0) } ?? "–")
+                } else if m.bullpen {
                     row("Perceived", m.perceived.map { String(format: "%.1f mph", $0) } ?? "needs 120+ fps")
                     row("Extension", m.extensionFt.map { String(format: "%.2f ft", $0) } ?? "needs 120+ fps")
                     row("Vertical break", m.ivb.map { String(format: "%.1f in", $0) } ?? "–")
@@ -272,10 +333,10 @@ struct ContentView: View {
                 row("Release height", m.releaseHeightFt.map { feetInches($0) } ?? "–")
                 row(m.bullpen ? "At the plate" : "At the target", String(format: "%.1f mph", m.plateVelo))
                 row(m.bullpen ? "Time to plate" : "Flight time", String(format: "%.0f ms", (m.bullpen ? m.timeToPlate : (m.flightTime ?? m.timeToPlate)) * 1000))
-                row("Catch", m.gloveSeen ? (m.flightTime.map { String(format: "glove at %.0f ms", $0 * 1000) } ?? "seen") : "ball lost")
+                if m.run == nil { row("Catch", m.gloveSeen ? (m.flightTime.map { String(format: "glove at %.0f ms", $0 * 1000) } ?? "seen") : "ball lost") }
             }
             .font(.system(size: 15))
-            if m.points < 15 || (m.extensionFt.map { $0 < 3 || $0 > 9 } ?? false) {
+            if m.run == nil && (m.points < 15 || (m.extensionFt.map { $0 < 3 || $0 > 9 } ?? false)) {
                 Text("Short track. Check the calibration and lighting.").font(.system(size: 13)).foregroundStyle(.orange)
             }
         }
@@ -300,8 +361,9 @@ struct ContentView: View {
     private func clearFrame() {
         store.calibration = nil
         camera.setCalibration(nil)
-        last = nil; lastTrack = []; lastCatch = nil
-        calibStep = 0; dragPoint = nil; tempRubber = nil
+        if store.isBehind { store.behindCalibration = nil; camera.setBehindCalibration(nil) }
+        last = nil; lastTrack = []; lastCatch = nil; lastPath = []
+        calibStep = 0; dragPoint = nil; tempRubber = nil; tempPts = []
     }
 
     private func findMarks() {
@@ -321,6 +383,27 @@ struct ContentView: View {
     }
 
     // MARK: pitch handling
+
+    private func handleBehindPitch(_ r: BehindResult) {
+        guard store.isBehind else { return }
+        let arm: Double = store.throwsHand == "L" ? -1 : 1
+        let m = PitchMetrics.fromBehind(r.metrics, arm: arm, settings: store.settings)
+        let entry = LoggedPitch(pitcher: store.pitcher, metrics: m, type: store.pitchType.isEmpty ? nil : store.pitchType, throwsHand: store.throwsHand)
+        store.log.append(entry)
+        last = entry
+        lastTrack = r.points.enumerated().filter { $0.offset % 3 == 0 }.map { Pt(x: $0.element.x, y: $0.element.y) }
+        lastPath = r.path
+        lastCatch = nil
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        withAnimation(.easeOut(duration: 0.2)) { flash = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { withAnimation { flash = false } }
+        if store.announce {
+            let u = AVSpeechUtterance(string: String(format: "%.1f. Run %.0f. Ride %.0f.", m.velo, abs(m.run ?? 0), m.ivb ?? 0))
+            u.rate = 0.55
+            Speaker.shared.speak(u)
+        }
+    }
+
 
     private func handlePitch(_ track: PitchTrack, _ cal: Calibration) {
         guard let m = PitchMetrics.compute(track: track, calib: cal, settings: store.settings) else { return }
