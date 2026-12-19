@@ -17,7 +17,7 @@ let package = Package(
             teamIdentifier: "",
             displayVersion: "1.0",
             bundleVersion: "1",
-            appIcon: .placeholder(icon: .bolt),
+            appIcon: .placeholder(icon: .camera),
             accentColor: .presetColor(.yellow),
             supportedDeviceFamilies: [
                 .phone
