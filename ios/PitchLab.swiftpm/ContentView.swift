@@ -32,13 +32,18 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var flash = false
     @State private var finding = false
+    @State private var hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
 
     private let gold = Color(red: 0.79, green: 0.64, blue: 0.36)
 
     var body: some View {
         HStack(spacing: 0) {
             cameraArea
-            panel
+            // On small phones (SE, mini) the panel can be taller than the screen: let it scroll there.
+            ViewThatFits(in: .vertical) {
+                panel
+                ScrollView { panel }
+            }
                 .frame(width: 300)
                 .background(Color(white: 0.07))
         }
@@ -54,6 +59,10 @@ struct ContentView: View {
             else if let c = store.calibration { camera.setCalibration(c) }
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            let s = ProcessInfo.processInfo.thermalState
+            DispatchQueue.main.async { hot = s == .serious || s == .critical }
+        }
         .onChange(of: camera.bufferSize) { _, size in
             // A saved calibration only fits images of the size it was made on.
             if let c = store.calibration, (Int(size.width) != c.width || Int(size.height) != c.height) {
@@ -119,6 +128,10 @@ struct ContentView: View {
         HStack(spacing: 8) {
             Circle().fill(camera.running ? Color.green : Color.red).frame(width: 10, height: 10)
             Text(statusText).font(.system(size: 15, weight: .semibold))
+            if hot {
+                // A hot phone throttles the camera and drops frames, which makes readings rougher.
+                Text("Phone is hot").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.orange)
+            }
             Spacer()
             Text(camera.measuredFps > 0 ? "\(Int(camera.measuredFps.rounded())) fps" : camera.formatText)
                 .font(.system(size: 13, weight: .medium).monospacedDigit())

@@ -230,9 +230,10 @@ let sloCap=null;
 function load(f,recorded){
   if(!f)return;if(LV.on)liveStop();st.clip=f.name||'recording';
   if(st.url)URL.revokeObjectURL(st.url);
-  st.url=URL.createObjectURL(f);st.rubber=st.plate=null;st.balls=[];st.catch=null;st.relT=0;fcache.clear();
+  st.url=URL.createObjectURL(f);st.rubber=st.plate=null;st.balls=[];st.catch=null;st.relT=0;fcache.clear();if(crop)crop.ref=null;
   vid.src=st.url;vid.load();
-  vid.onloadedmetadata=async()=>{
+  let fin;st.loadP=new Promise(r=>fin=r);vid.onerror=()=>fin();
+  vid.onloadedmetadata=async()=>{try{
     cv.width=vid.videoWidth;cv.height=vid.videoHeight;
     $('stage').style.aspectRatio=vid.videoWidth+'/'+vid.videoHeight;
     $('empty').style.display='none';
@@ -253,7 +254,7 @@ function load(f,recorded){
     else if(isBehind()){}
     else if($('autoRun').checked&&axis())setTimeout(()=>analyze(true),50);
     else if(!axis())$('hint').textContent='Tap the rubber, then the plate, then press Find pitch automatically. The app remembers them for the next clips.';
-  };
+  }finally{fin()}};
 }
 // Queue of clips: choose a whole bullpen at once and the app runs through them in order.
 const Q={files:[],i:-1};
@@ -511,7 +512,39 @@ function readCrop(){
   off.width=crop.W;off.height=crop.H;ox.drawImage(vid,crop.x0,crop.y0,crop.w,crop.h,0,0,crop.W,crop.H);
   const d=ox.getImageData(0,0,crop.W,crop.H).data,n=crop.W*crop.H,g=new Uint8Array(n),wh=new Uint8Array(n);
   for(let i=0,j=0;j<n;i+=4,j++){const r=d[i],G=d[i+1],b=d[i+2],mn=Math.min(r,G,b),mx=Math.max(r,G,b);g[j]=(r*77+G*150+b*29)>>8;wh[j]=mx-mn<55?mn:0}
-  return{g,wh};
+  const fr={g,wh,dx:0,dy:0};camShift(fr);return fr;
+}
+// Camera shake: a phone on a fence or a light tripod jiggles by a pixel or two between frames, which is enough to
+// move the release point by a couple of frames. Each frame is matched to the first frame of the scan on a few
+// textured patches of background, and the median shift is taken out of every ball position.
+function camShift(fr){
+  if(LV.on)return;   // live mode runs in real time; a tripod is assumed there
+  const W=crop.W,H=crop.H;
+  if(!crop.ref){crop.ref={g:fr.g,P:[]};const P=Math.min(24,(Math.min(W,H)/4)|0),S=7;
+    if(P<10)return;
+    for(let gy=0;gy<3;gy++)for(let gx=0;gx<5;gx++){
+      const x0=Math.round((gx+0.5)*W/5-P/2),y0=Math.round((gy+0.5)*H/3-P/2);
+      if(x0<S||y0<S||x0+P+S>=W||y0+P+S>=H)continue;
+      let t=0;for(let y=y0;y<y0+P;y++)for(let x=x0;x<x0+P;x++){const i=y*W+x;t+=Math.abs(fr.g[i]-fr.g[i+1])+Math.abs(fr.g[i]-fr.g[i+W])}
+      if(t/(P*P)>4)crop.ref.P.push({x0,y0,P})}
+    return}
+  const R=crop.ref,S=7;if(R.P.length<3)return;
+  const sx=[],sy=[],gn=[];
+  for(const q of R.P){const e=new Float64Array((2*S+1)*(2*S+1));let bi=-1;
+    for(let oy=-S;oy<=S;oy++)for(let ox=-S;ox<=S;ox++){let d=0;
+      for(let y=q.y0;y<q.y0+q.P;y+=2){const r=y*W,r2=(y+oy)*W+ox;for(let x=q.x0;x<q.x0+q.P;x+=2)d+=Math.abs(R.g[r+x]-fr.g[r2+x])}
+      const k=(oy+S)*(2*S+1)+ox+S;e[k]=d;if(bi<0||d<e[bi])bi=k}
+    const bx=bi%(2*S+1)-S,by=((bi/(2*S+1))|0)-S;
+    if(Math.abs(bx)===S||Math.abs(by)===S)continue;      // off the edge of the search: this patch moved, not the camera
+    const at=(ox,oy)=>e[(oy+S)*(2*S+1)+ox+S],sub=(a,b,c)=>{const den=a-2*b+c;return den>0?Math.max(-0.5,Math.min(0.5,(a-c)/(2*den))):0};
+    {let a=0,b=0;for(let y=q.y0;y<q.y0+q.P;y+=2){const r=y*W,r2=(y+by)*W+bx;for(let x=q.x0;x<q.x0+q.P;x+=2){a+=R.g[r+x];b+=fr.g[r2+x]}}if(b>0)gn.push(a/b)}
+    sx.push(bx+sub(at(bx-1,by),at(bx,by),at(bx+1,by)));sy.push(by+sub(at(bx,by-1),at(bx,by),at(bx,by+1)))}
+  if(sx.length<3)return;
+  const med=a=>{a.sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:(a[m-1]+a[m])/2};
+  fr.dx=med(sx);fr.dy=med(sy);
+  // Indoor lights flicker at 120 Hz, so at 240 fps every other frame is a little darker. Even out the brightness.
+  const gain=med(gn);
+  if(Math.abs(gain-1)>0.01&&Math.abs(gain-1)<0.3){const g=fr.g;for(let i=0;i<g.length;i++){const v=g[i]*gain;g[i]=v>255?255:v}}
 }
 // Streaming reader: plays the clip slowly and grabs every frame as it is shown, which is far faster than seeking
 // frame by frame. Any frame the browser skips is fetched by seeking instead.
@@ -562,7 +595,7 @@ function blobsFrom(A,M,B,f,reg){
       if(x<w-1&&!seen[j+1]&&m[j+1]>=th){seen[j+1]=1;q[qn++]=j+1}
       if(y>0&&!seen[j-w]&&m[j-w]>=th){seen[j-w]=1;q[qn++]=j-w}
       if(y<h-1&&!seen[j+w]&&m[j+w]>=th){seen[j+w]=1;q[qn++]=j+w}}
-    const p=fromC(x0+sx/sw,y0+sy/sw),o={f,x:p.x,y:p.y,area:cnt,white:wsum/cnt,...toField(p)};
+    const p=fromC(x0+sx/sw-M.dx,y0+sy/sw-M.dy),o={f,x:p.x,y:p.y,area:cnt,white:wsum/cnt,...toField(p)};
     if(cnt>crop.Amax||bx1-bx0>crop.ext||by1-by0>crop.ext){if(cnt>crop.Amax)big.push(o)}
     else if(cnt>=crop.Amin)ball.push(o);
   }
@@ -651,7 +684,7 @@ async function traceIntoHand(pts){
   const back=[];let cur=pts[0],vs=F.v/C,vh=(pts[n3].h-pts[0].h)/Math.max(1,pts[n3].f-pts[0].f);
   for(let f=t0-1,miss=0;f>=Math.max(0,t0-14)&&miss<2;f--){
     const gap=cur.f-f,ps=cur.s-vs*gap,ph=cur.h-vh*gap,pp=toPx(ps,ph);
-    const fr=await grab(f),cxp=(pp.x-crop.x0)*crop.sc,cyp=(pp.y-crop.y0)*crop.sc,R=Math.max(4,(0.45+0.15*gap)*ppfC);
+    const fr=await grab(f),cxp=(pp.x-crop.x0)*crop.sc+fr.dx,cyp=(pp.y-crop.y0)*crop.sc+fr.dy,R=Math.max(4,(0.45+0.15*gap)*ppfC);
     const x0=Math.max(0,Math.floor(cxp-R)),x1=Math.min(crop.W-1,Math.ceil(cxp+R)),y0=Math.max(0,Math.floor(cyp-R)),y1=Math.min(crop.H-1,Math.ceil(cyp+R));
     if(x1<=x0||y1<=y0)break;
     const w=x1-x0+1,hh=y1-y0+1,seen=new Uint8Array(w*hh);let bestB=null;
@@ -662,7 +695,7 @@ async function traceIntoHand(pts){
         for(const[nx,ny]of[[jx-1,jy],[jx+1,jy],[jx,jy-1],[jx,jy+1]]){if(nx<0||ny<0||nx>=w||ny>=hh)continue;const nj=ny*w+nx;if(seen[nj]||!white(nx,ny))continue;seen[nj]=1;stk.push(nj)}}
       if(n>crop.Amax*1.5)continue;
       const bx=x0+sx/n,by=y0+sy/n,dd=Math.hypot(bx-cxp,by-cyp);
-      if(dd<R&&(!bestB||dd<bestB.dd))bestB={dd,p:fromC(bx,by)}}
+      if(dd<R&&(!bestB||dd<bestB.dd))bestB={dd,p:fromC(bx-fr.dx,by-fr.dy)}}
     if(bestB){const fp=toField(bestB.p),g2=cur.f-f;
       vs=Math.min(vs,Math.max(vs*0.6,(cur.s-fp.s)/g2));   // in the hand the ball only gets slower going back in time
       cur={f,x:bestB.p.x,y:bestB.p.y,...fp};back.push(cur);miss=0}
@@ -818,12 +851,13 @@ function bvFit(pts){
     dRange:[depth(P[0].t),depth(P[P.length-1].t)],fromPitcher:G.fromPitcher};
 }
 async function analyzeBehind(autoSave){
+  if(calRun||st.loadP){const b=$('bAuto');b.disabled=true;await st.loadP;await calRun;b.disabled=false}
   if(!bvGeo()){toast('Tap both front corners of the rubber and of home plate first');setMode(BV.rub.length<2?'rubber':'plate');return}
   if(st.playing)togglePlay();
   const btn=$('bAuto');if(btn.disabled&&btn.dataset.busy)return;btn.disabled=true;btn.dataset.busy=1;stopReq=false;bvSetCrop();
   const C=capFps(),K=Math.max(2,Math.round(0.045*C)),from=st.frame>=st.nFrames-10?0:st.frame,end=st.nFrames-1-K;let ok=false;
   try{
-    fcache.clear();await streamStart(Math.max(0,from));
+    fcache.clear();crop.ref=null;await streamStart(Math.max(0,from));
     const sc=bvScanner(C);
     try{
       for(let f=from+K;f<=Math.min(end,sc.stopAt);f++){
@@ -887,12 +921,13 @@ function bvDraw(){
 
 $('bAuto').onclick=()=>isBehind()?analyzeBehind($('autoRun').checked):analyze($('autoRun').checked);
 async function analyze(autoSave){
+  if(calRun||st.loadP){const b=$('bAuto');b.disabled=true;await st.loadP;await calRun;b.disabled=false}
   if(!axis()){toast('Tap the rubber and plate first');setMode(st.rubber?'plate':'rubber');return}
   if(st.playing)togglePlay();
   const btn=$('bAuto');if(btn.disabled&&btn.dataset.busy)return;btn.disabled=true;btn.dataset.busy=1;stopReq=false;setCrop();
   const from=st.frame>=st.nFrames-10?0:st.frame;let ok=false;
   try{
-    fcache.clear();await streamStart(Math.max(0,from-1));
+    fcache.clear();crop.ref=null;await streamStart(Math.max(0,from-1));
     let r;try{r=await scanForPitch(from)}finally{streamStop()}
     if(stopReq||!axis())r=null;
     if(!r){toast(stopReq?'Stopped':'No pitch found. Check the frame rates, or tap the ball at release and use Track from here.');return}
@@ -984,14 +1019,20 @@ function findMarks({frames,W,H,sc}){
   const{r,p,right}=best,f=v=>v/sc;
   return{rubber:{x:f(right?r.x1+1:r.x0),y:f(r.y1+1)},plate:{x:f(right?p.x1+1:p.x0),y:f(p.y1+1)},score:best.score};
 }
+let calRun=null;
 async function autoCalibrate(quiet){
   if(!vid.videoWidth)return false;
+  if($('bAuto').dataset.busy){if(!quiet)toast('Wait for the scan to finish, or press Stop.');return false}
+  if(calRun)return calRun;
+  calRun=autoCalibrate1(quiet);try{return await calRun}finally{calRun=null}
+}
+async function autoCalibrate1(quiet){
   const btn=$('bFindCal');btn.disabled=true;
   try{
     progress(0.5,'Looking for the rubber and plate');
     const m=findMarks(await sampleFrames(7));
     if(!m){if(!quiet||!axis())toast("Couldn't find the rubber and plate. Tap them instead.");return false}
-    st.rubber=m.rubber;st.plate=m.plate;saveCal();crop=null;LV.sc=null;compute();draw();
+    st.rubber=m.rubber;st.plate=m.plate;saveCal();LV.sc=null;compute();draw();
     if(!LV.on)await seek(0);
     toast('Found the rubber and plate. Check the gold ticks; use Tap rubber or Tap plate to fix them.');
     setMode('ball');return true;
@@ -1039,7 +1080,7 @@ function applySetup(){
 }
 function setupChanged(){
   if(LV.on&&isBehind()){liveStop();toast('Live camera works with the side views. Record clips for the behind view.')}
-  applySetup();crop=null;LV.sc=null;
+  applySetup();LV.sc=null;
   // each setup keeps its own calibration
   st.rubber=st.plate=null;BV.res=null;
   let cal=null;try{cal=JSON.parse(localStorage.getItem(calKey())||'null')}catch(e){}
@@ -1050,7 +1091,7 @@ function setupChanged(){
   hint();
 }
 $('setup').onchange=setupChanged;
-$('dist').oninput=()=>{applySetup();crop=null;LV.sc=null;compute();if(vid.videoWidth)draw()};
+$('dist').oninput=()=>{applySetup();LV.sc=null;compute();if(vid.videoWidth)draw()};
 document.querySelectorAll('#distPresets button').forEach(b=>b.onclick=()=>{$('dist').value=b.dataset.d;$('dist').oninput()});
 try{const sv=JSON.parse(localStorage.getItem(SETUPKEY)||'null');if(sv){$('setup').value=sv.setup;$('dist').value=sv.dist}}catch(e){}
 applySetup();
