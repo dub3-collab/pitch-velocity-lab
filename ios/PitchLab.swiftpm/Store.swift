@@ -28,7 +28,7 @@ final class Store: ObservableObject {
     @Published var announce: Bool { didSet { UserDefaults.standard.set(announce, forKey: "announce") } }
     @Published var fastShutter: Bool { didSet { UserDefaults.standard.set(fastShutter, forKey: "fastShutter") } }
     @Published var log: [LoggedPitch] = [] { didSet { saveLog() } }
-    /// "bullpen", "catch" or "net"
+    /// "radar" (hand-held, any angle), "bullpen", "catch", "net" or "behind"
     @Published var setup: String { didSet { UserDefaults.standard.set(setup, forKey: "setup") } }
     /// Throwing distance in feet for catch play and nets (bullpen is always 60 ft 6 in).
     @Published var distance: Double { didSet { UserDefaults.standard.set(distance, forKey: "distance") } }
@@ -40,7 +40,8 @@ final class Store: ObservableObject {
 
     var isBullpen: Bool { setup == "bullpen" }
     var isBehind: Bool { setup == "behind" }
-    var setupName: String { ["bullpen": "Bullpen", "catch": "Catch play", "net": "Net or wall", "behind": "Behind the mound"][setup] ?? "Bullpen" }
+    var isRadar: Bool { setup == "radar" }
+    var setupName: String { ["radar": "Radar", "bullpen": "Bullpen", "catch": "Catch play", "net": "Net or wall", "behind": "Behind the mound"][setup] ?? "Bullpen" }
 
     init() {
         let d = UserDefaults.standard
@@ -50,7 +51,7 @@ final class Store: ObservableObject {
         pitchType = d.string(forKey: "pitchType") ?? ""
         announce = d.object(forKey: "announce") as? Bool ?? true
         fastShutter = d.object(forKey: "fastShutter") as? Bool ?? true
-        setup = d.string(forKey: "setup") ?? "bullpen"
+        setup = d.string(forKey: "setup") ?? "radar"
         distance = d.object(forKey: "distance") as? Double ?? 60
         autoFind = d.object(forKey: "autoFind") as? Bool ?? true
         behindCalibration = Store.load(BehindCalibration.self, key: "behindCalibration")

@@ -29,6 +29,7 @@ jobs:
       - name: Detector tests (Swift on macOS)
         working-directory: ios
         run: |
-          swiftc -O PitchLab.swiftpm/PitchCore.swift PitchLab.swiftpm/BehindCore.swift detector-tests/main.swift -o harness
-          swiftc -O PitchLab.swiftpm/PitchCore.swift PitchLab.swiftpm/BehindCore.swift detector-tests/behind/main.swift -o behind
+          swiftc -O PitchLab.swiftpm/PitchCore.swift PitchLab.swiftpm/BehindCore.swift PitchLab.swiftpm/RadarCore.swift detector-tests/main.swift -o harness
+          swiftc -O PitchLab.swiftpm/PitchCore.swift PitchLab.swiftpm/BehindCore.swift PitchLab.swiftpm/RadarCore.swift detector-tests/behind/main.swift -o behind
+          swiftc -O PitchLab.swiftpm/PitchCore.swift PitchLab.swiftpm/BehindCore.swift PitchLab.swiftpm/RadarCore.swift detector-tests/radar/main.swift -o radar
           echo "harness built"

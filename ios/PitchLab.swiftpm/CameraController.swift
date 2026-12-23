@@ -21,6 +21,8 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
     var onPitch: ((PitchTrack, Calibration) -> Void)?
     /// Called on the main queue for every pitch seen from behind the mound.
     var onBehindPitch: ((BehindResult) -> Void)?
+    /// Called on the main queue for every pitch the hand-held radar reads.
+    var onRadarPitch: ((RadarMetrics) -> Void)?
 
     private let output = AVCaptureVideoDataOutput()
     private let sessionQueue = DispatchQueue(label: "pitchlab.session")
@@ -32,6 +34,11 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
     private var pendingBehind: BehindCalibration?
     private var behindSettings = (ext: 6.0, mound: 10.0)
     private var dragPct = 8.0
+    private var radar: RadarDetector?
+    private var radarOn = false
+    private var radarFps = 240.0
+    private var fovDeg: Double = 0      // horizontal field of view of the format at 1x
+    private var zoomFactor: Double = 1
     private var frameCount = 0
     private var frameWindowStart = CACurrentMediaTime()
 
@@ -102,6 +109,8 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
             let dur = CMTime(value: 1, timescale: CMTimeScale(rate.rounded()))
             dev.activeVideoMinFrameDuration = dur
             dev.activeVideoMaxFrameDuration = dur
+            let fov = Double(f.videoFieldOfView)
+            videoQueue.async { self.fovDeg = fov; self.radarFps = rate.rounded(); self.radar = nil }
             if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
             dev.unlockForConfiguration()
             let dims = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
@@ -166,8 +175,17 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
         }
     }
 
+    /// Radar mode: the hand-held, any-angle reader runs instead of the calibrated ones.
+    func setRadar(_ on: Bool) {
+        videoQueue.async {
+            self.radarOn = on
+            if !on { self.radar = nil }
+        }
+    }
+
     func setDrag(_ pct: Double) {
         videoQueue.async {
+            self.radar?.dragPct = pct
             self.dragPct = pct
             self.detector?.dragPct = pct
             self.behind?.dragPct = pct
@@ -180,6 +198,7 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
             let v = max(1, min(z, min(dev.activeFormat.videoMaxZoomFactor, 4)))
             dev.videoZoomFactor = v
             dev.unlockForConfiguration()
+            self.videoQueue.async { self.zoomFactor = Double(v) }
             DispatchQueue.main.async { self.zoom = v }
         }
     }
@@ -225,9 +244,23 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
                              uv: UnsafePointer(uvBase.assumingMemoryBound(to: UInt8.self)),
                              uvStride: CVPixelBufferGetBytesPerRowOfPlane(pb, 1),
                              width: w, height: h)
-        detector?.process(view, time: t)
-        behind?.process(view, time: t)
-        feedMarks(view, time: t)
+        if radarOn {
+            // focal length in pixels from the lens's field of view and the zoom
+            if fovDeg > 0 {
+                let F = Double(w) / 2 / tan(fovDeg * .pi / 360) * zoomFactor
+                if radar == nil || radar!.W != w || radar!.H != h {
+                    let r = RadarDetector(width: w, height: h, fps: radarFps, focal: F)
+                    r.dragPct = dragPct
+                    r.onPitch = { [weak self] m in DispatchQueue.main.async { self?.onRadarPitch?(m) } }
+                    radar = r
+                } else if abs(radar!.F - F) > 0.5 { radar!.setFocal(F) }
+                radar?.process(view, time: t)
+            }
+        } else {
+            detector?.process(view, time: t)
+            behind?.process(view, time: t)
+            feedMarks(view, time: t)
+        }
 
         frameCount += 1
         let now = CACurrentMediaTime()

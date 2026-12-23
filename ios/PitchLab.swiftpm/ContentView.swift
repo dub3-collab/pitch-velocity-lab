@@ -52,6 +52,8 @@ struct ContentView: View {
             UIApplication.shared.isIdleTimerDisabled = true
             camera.onPitch = handlePitch
             camera.onBehindPitch = handleBehindPitch
+            camera.onRadarPitch = handleRadarPitch
+            camera.setRadar(store.isRadar)
             camera.setBehindSettings(avgExtension: store.settings.avgExtension, moundInches: store.settings.moundInches)
             camera.setDrag(store.settings.dragPct)
             camera.start()
@@ -80,6 +82,7 @@ struct ContentView: View {
             camera.setCalibration(nil)
             // the behind-the-mound marks are kept, since that camera spot is usually reused
             camera.setBehindCalibration(store.isBehind ? store.behindCalibration : nil)
+            camera.setRadar(store.isRadar)
             last = nil; lastTrack = []; lastCatch = nil; lastPath = []; tempPts = []; calibStep = 0
             autoFindIfWanted()
         }
@@ -116,6 +119,7 @@ struct ContentView: View {
                     if calibStep > 0 { calibHint }
                 }
                 .padding(10)
+                if store.isRadar { radarGun }
                 if flash {
                     Rectangle().stroke(gold, lineWidth: 8).transition(.opacity)
                 }
@@ -141,8 +145,25 @@ struct ContentView: View {
         .background(.black.opacity(0.55), in: Capsule())
     }
 
+    /// Radar mode: the last reading, big, like a radar gun, until the next pitch.
+    private var radarGun: some View {
+        VStack(spacing: 0) {
+            if let p = last, p.metrics.radar == true {
+                Text(String(format: "%.1f", p.metrics.velo))
+                    .font(.system(size: 120, weight: .heavy).monospacedDigit()).foregroundStyle(gold)
+                    .shadow(color: .black.opacity(0.7), radius: 6)
+                Text(p.metrics.extensionFt.map { String(format: "mph · %.1f ft extension", $0) } ?? "mph")
+                    .font(.system(size: 20, weight: .semibold)).foregroundStyle(.white).shadow(color: .black, radius: 4)
+            } else {
+                Text("– –").font(.system(size: 120, weight: .heavy)).foregroundStyle(gold.opacity(0.35))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
     private var statusText: String {
         if !camera.authorized { return "Camera access is off. Turn it on in Settings, PitchLab." }
+        if store.isRadar { return "Radar · keep the whole throw in view" }
         if finding { return "Looking for the rubber and plate…" }
         if store.isBehind && calibStep > 0 {
             return ["Drag to one front corner of the rubber", "Drag to the other front corner of the rubber",
@@ -220,6 +241,7 @@ struct ContentView: View {
             path.move(to: CGPoint(x: q.x, y: q.y + 4)); path.addLine(to: CGPoint(x: q.x, y: q.y + 18))
             ctx.stroke(path, with: .color(.red), lineWidth: 2)
         }
+        if store.isRadar { return }   // radar mode draws no lines
         let cal: Calibration? = calibStep == 0 ? store.calibration : nil
         if let c = cal {
             var line = Path()
@@ -267,6 +289,12 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let p = last {
                 resultCard(p)
+            } else if store.isRadar {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("PitchLab").font(.system(size: 30, weight: .heavy)).foregroundStyle(gold)
+                    Text("Radar: hold the phone up from anywhere (behind the catcher, the side, at an angle) with the whole throw in view, from the hand to the glove. Nothing to mark. The speed pops up after each catch.")
+                        .font(.system(size: 14)).foregroundStyle(.secondary)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("PitchLab").font(.system(size: 30, weight: .heavy)).foregroundStyle(gold)
@@ -276,6 +304,7 @@ struct ContentView: View {
             }
             Spacer(minLength: 0)
             Picker("Setup", selection: $store.setup) {
+                Text("Radar").tag("radar")
                 Text("Bullpen").tag("bullpen")
                 Text("Catch").tag("catch")
                 Text("Net/wall").tag("net")
@@ -289,7 +318,7 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
             }
-            if !store.isBullpen && !store.isBehind {
+            if !store.isBullpen && !store.isBehind && !store.isRadar {
                 Stepper(String(format: "Distance %.0f ft", store.distance), value: $store.distance, in: 15...200, step: 5)
                     .font(.system(size: 15))
             }
@@ -306,11 +335,13 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent).tint(gold).foregroundStyle(.black)
                         .disabled(finding)
                 }
-                Button { calibStep = 1; dragPoint = nil; tempPts = [] } label: { Label(store.isBullpen ? "Tap" : "Set up", systemImage: "scope") }
-                    .buttonStyle(.bordered)
-                Button { clearFrame() } label: { Image(systemName: "eraser") }
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel("Clear frame")
+                if !store.isRadar {
+                    Button { calibStep = 1; dragPoint = nil; tempPts = [] } label: { Label(store.isBullpen ? "Tap" : "Set up", systemImage: "scope") }
+                        .buttonStyle(.bordered)
+                    Button { clearFrame() } label: { Image(systemName: "eraser") }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("Clear frame")
+                }
                 Button { showLog = true } label: { Label("Log \(store.log.count)", systemImage: "list.bullet") }
                     .buttonStyle(.bordered)
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
@@ -330,7 +361,11 @@ struct ContentView: View {
                 Text("mph").font(.system(size: 18, weight: .semibold)).foregroundStyle(gold)
             }
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                if let run = m.run {
+                if m.radar == true {
+                    row("Extension", m.extensionFt.map { String(format: "%.1f ft (est.)", $0) } ?? "glove not seen")
+                    row("Perceived", m.perceived.map { String(format: "%.1f mph (est.)", $0) } ?? "–")
+                    row("Flight seen", m.seenFt.map { String(format: "%.0f ft", $0) } ?? "–")
+                } else if let run = m.run {
                     row("Run", String(format: "%.1f in %@ side", abs(run), run >= 0 ? "arm" : "glove"))
                     row("Ride", m.ivb.map { String(format: "%.1f in", $0) } ?? "–")
                     row("Release side", m.releaseSide.map { String(format: "%.1f ft %@", abs($0), $0 >= 0 ? "arm side" : "glove side") } ?? "–")
@@ -344,13 +379,13 @@ struct ContentView: View {
                 } else {
                     row("Thrown", m.throwDistance.map { String(format: "%.0f ft", $0) } ?? "–")
                 }
-                row("Release height", m.releaseHeightFt.map { feetInches($0) } ?? "–")
+                if m.radar != true { row("Release height", m.releaseHeightFt.map { feetInches($0) } ?? "–") }
                 row(m.bullpen ? "At the plate" : "At the target", String(format: "%.1f mph", m.plateVelo))
                 row(m.bullpen ? "Time to plate" : "Flight time", String(format: "%.0f ms", (m.bullpen ? m.timeToPlate : (m.flightTime ?? m.timeToPlate)) * 1000))
-                if m.run == nil { row("Catch", m.gloveSeen ? (m.flightTime.map { String(format: "glove at %.0f ms", $0 * 1000) } ?? "seen") : "ball lost") }
+                if m.run == nil && m.radar != true { row("Catch", m.gloveSeen ? (m.flightTime.map { String(format: "glove at %.0f ms", $0 * 1000) } ?? "seen") : "ball lost") }
             }
             .font(.system(size: 15))
-            if m.run == nil && (m.points < 15 || (m.extensionFt.map { $0 < 3 || $0 > 9 } ?? false)) {
+            if m.run == nil && m.radar != true && (m.points < 15 || (m.extensionFt.map { $0 < 3 || $0 > 9 } ?? false)) {
                 Text("Short track. Check the calibration and lighting.").font(.system(size: 13)).foregroundStyle(.orange)
             }
         }
@@ -418,6 +453,20 @@ struct ContentView: View {
         }
     }
 
+
+    private func handleRadarPitch(_ r: RadarMetrics) {
+        guard store.isRadar else { return }
+        let m = PitchMetrics.fromRadar(r, settings: store.settings)
+        let entry = LoggedPitch(pitcher: store.pitcher, metrics: m, type: store.pitchType.isEmpty ? nil : store.pitchType)
+        store.log.append(entry)
+        last = entry
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if store.announce {
+            let u = AVSpeechUtterance(string: String(format: "%.1f", m.velo))
+            u.rate = 0.55
+            Speaker.shared.speak(u)
+        }
+    }
 
     private func handlePitch(_ track: PitchTrack, _ cal: Calibration) {
         guard let m = PitchMetrics.compute(track: track, calib: cal, settings: store.settings) else { return }

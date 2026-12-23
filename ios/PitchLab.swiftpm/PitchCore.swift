@@ -207,6 +207,20 @@ struct PitchMetrics: Codable, Equatable {
     var releaseSide: Double? = nil   // ft from the rubber's center
     var plateSide: Double? = nil     // ft from the plate's center
     var plateHeight: Double? = nil   // ft
+    /// Radar mode (hand-held, any angle): speed from the ball's size; extension only when the catch was seen.
+    var radar: Bool? = nil
+    var seenFt: Double? = nil        // ft of flight the camera saw
+
+    static func fromRadar(_ r: RadarMetrics, settings: PitchSettings) -> PitchMetrics {
+        let k = Physics.k(dragPct: settings.dragPct)
+        let v = r.velo + settings.correctionMph, ext = r.ext ?? settings.avgExtension
+        let dA = PITCH_DISTANCE - ext, vf = v * FT_PER_MPH
+        let T = (exp(k * dA) - 1) / (k * vf)
+        let perceived = r.ext.map { e in v * (exp(k * (PITCH_DISTANCE - settings.avgExtension)) - 1) / (exp(k * (PITCH_DISTANCE - e)) - 1) }
+        return PitchMetrics(velo: v, plateVelo: v * exp(-k * dA), timeToPlate: T, extensionFt: r.ext, releaseHeightFt: nil,
+                            perceived: perceived, points: r.points, scatterIn: nil, flightTime: nil, catchDistance: nil,
+                            gloveSeen: r.catchSeen, throwDistance: nil, bullpen: true, radar: true, seenFt: r.span)
+    }
 
     /// Converts a behind-the-mound measurement; `arm` is +1 for a right-hander and -1 for a left-hander.
     static func fromBehind(_ b: BehindMetrics, arm: Double, settings: PitchSettings) -> PitchMetrics {
