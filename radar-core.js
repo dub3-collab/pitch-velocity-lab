@@ -310,7 +310,16 @@ P.result=function(){
   for(let i=Math.max(8,p.length>>1);i<p.length;i++){const ref=median(steps.slice(i-8,i-1));
     if(ref>1.2&&steps[i-1]<0.65*ref&&p.length-i>=2&&steps.slice(i-1).every(st=>st<0.65*ref)){rest=p[i];p=p.slice(0,i);break}}
   // 2. Sizes and the 3D path.
-  let dias=this.sizes(p),pts=this.to3d(p,dias),fit=this.fitPts(pts);
+  let dias=this.sizes(p);
+  // (off by default here: in tests on the browser path it cut good flight more often than it removed the glove)
+  // The end, again, in 3D: after the catch the ball (in the glove, or whatever the track picked up next) leaves
+  // the flight path. Fit the first part and cut where two points in a row are off it.
+  const minLen=Math.max(8,Math.round(0.04*fps));
+  if(!rest&&p.length>=20&&this.o.trim){const n0=Math.max(minLen,Math.floor(p.length*0.6)),fh=this.fitPts(this.to3d(p.slice(0,n0),dias.slice(0,n0))),t0=p[0].f;
+    let bad=0;for(let i=n0;i<p.length;i++){const pr=this.project(fh,(p[i].f-t0)/fps),off=Math.hypot(pr.x-p[i].x,pr.y-p[i].y),tol=2.5+0.15*pr.dia+0.05*(i-n0);
+      if(off>tol||Math.abs(dias[i]/pr.dia-1)>0.5)bad++;else bad=0;
+      if(bad===3){rest=p[i-2];p=p.slice(0,i-2);dias=dias.slice(0,i-2);break}}}
+  let pts=this.to3d(p,dias),fit=this.fitPts(pts);
   const wh=median(p.slice(0,12).map(q=>q.white));this.maxBallArea=Math.max(12,3*median(p.map(q=>q.n)));
   const t0f=p[0].f;
   // 3. The release: follow the white ball back toward the hand while it stays on the fitted path.
